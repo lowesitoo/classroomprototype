@@ -128,21 +128,69 @@
 
   function byDate(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1; }
 
+  // ---- Indexes (performance) ------------------------------------------------------
+  // The ledger is append-only, so per-pupil totals and per-key sums can be kept
+  // incrementally: an index is valid for a ledger array as long as it only grew.
+  const ledgerIndexes = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  function ledgerIndex(ledger) {
+    let ix = ledgerIndexes && ledgerIndexes.get(ledger);
+    if (!ix || ix.n > ledger.length) {
+      ix = { n: 0, totals: new Map(), sums: new Map(), sidsByAssessment: new Map() };
+      if (ledgerIndexes) ledgerIndexes.set(ledger, ix);
+    }
+    for (; ix.n < ledger.length; ix.n++) {
+      const e = ledger[ix.n];
+      const t = ix.totals.get(e.sid) || { xp: 0, gold: 0 };
+      t.xp += e.xp; t.gold += e.gold;
+      ix.totals.set(e.sid, t);
+      if (e.key.startsWith('res:')) {
+        const cur = ix.sums.get(e.key) || { xp: 0, gold: 0, n: 0, sid: e.sid, aId: e.aId, label: e.label };
+        cur.xp += e.xp; cur.gold += e.gold; cur.n++;
+        ix.sums.set(e.key, cur);
+      }
+      if (e.aId) {
+        if (!ix.sidsByAssessment.has(e.aId)) ix.sidsByAssessment.set(e.aId, new Set());
+        ix.sidsByAssessment.get(e.aId).add(e.sid);
+      }
+    }
+    return ix;
+  }
+
+  /**
+   * Pupils whose rewards can change when assessment `aId` is saved: everyone with a
+   * result now, everyone who had one before (`previousSids`), and everyone already
+   * rewarded for it. Rewards depend only on a pupil's own results, so nobody else is affected.
+   */
+  function scopeFor(state, aId, previousSids) {
+    const sids = new Set(Object.keys(state.results[aId] || {}));
+    for (const sid of previousSids || []) sids.add(sid);
+    for (const sid of ledgerIndex(state.ledger).sidsByAssessment.get(aId) || []) sids.add(sid);
+    return { sids };
+  }
+
+  function inScope(scope, sid) { return !scope || scope.sids.has(sid); }
+
+  function pushAll(arr, items) { for (const x of items) arr.push(x); } // avoids the argument limit of push.apply
+
   // ---- Target computation -----------------------------------------------------
   /**
    * Returns Map<key, target> for every reward that finalized results deserve.
    * Keys are stable per (assessment, student, component) — the idempotency key.
+   * scope (optional): { sids: Set } — compute only these pupils (their full history).
+   * Iteration order is the same as a full run (date order, then roster order).
    */
-  function computeTargets(state) {
+  function computeTargets(state, scope) {
     const targets = new Map();
     const hist = {}; // `${sid}|${subject}|${category}` -> [{pct,title}]
     const finalized = state.assessments.filter((a) => a.finalized).sort(byDate);
+    const order = new Map(state.students.map((s, i) => [s.id, i]));
 
     for (const a of finalized) {
       const res = state.results[a.id] || {};
-      for (const s of state.students) {
+      const sids = Object.keys(res).filter((sid) => order.has(sid) && inScope(scope, sid)).sort((x, y) => order.get(x) - order.get(y));
+      for (const sid of sids) {
+        const s = { id: sid };
         const r = res[s.id];
-        if (!r) continue;
         const base = { sid: s.id, aId: a.id };
 
         if (a.kind === 'activity') {
@@ -174,7 +222,7 @@
               detail: `${fmtPct(prev.pct)} → ${fmtPct(p)} vs ${prev.title}`,
             }));
           }
-          const best = Math.max.apply(null, prior.map((x) => x.pct));
+          const best = prior.reduce((m, x) => Math.max(m, x.pct), -Infinity);
           if (p > best + 1e-9) {
             targets.set(`res:${a.id}:${s.id}:pb`, Object.assign({}, base, {
               xp: RULES.personalBestXp, gold: 0, label: 'Personal best',
@@ -191,9 +239,8 @@
 
   // ---- Derived student stats --------------------------------------------------
   function totals(state, sid) {
-    let xp = 0, gold = 0;
-    for (const e of state.ledger) if (e.sid === sid) { xp += e.xp; gold += e.gold; }
-    return { xp, gold };
+    const t = ledgerIndex(state.ledger).totals.get(sid);
+    return { xp: t ? t.xp : 0, gold: t ? t.gold : 0 };
   }
   function studentSummary(state, sid) {
     const t = totals(state, sid);
@@ -247,30 +294,29 @@
    * Bring the ledger in line with current results. Returns a batch record that
    * explains what changed (used by the Automatic Rewards screen).
    * meta: { at, label, assessmentId, seed }
+   * scope (optional, from scopeFor): only these pupils are recomputed. Valid when every
+   * other pupil was already reconciled — then the result is identical to a full run
+   * (tests/scope.test.js proves this). Omit it for seeding or after rule changes.
    */
-  function reconcile(state, meta) {
+  function reconcile(state, meta, scope) {
     const at = meta.at || new Date().toISOString();
     const batchId = 'b' + (state.batches.length + 1);
+    const pupils = scope ? state.students.filter((s) => scope.sids.has(s.id)) : state.students;
     const before = {};
-    for (const s of state.students) before[s.id] = studentSummary(state, s.id);
+    for (const s of pupils) before[s.id] = studentSummary(state, s.id);
 
-    const targets = computeTargets(state);
+    const targets = computeTargets(state, scope);
 
-    // Current ledger sums per result key.
-    const sums = new Map();
-    for (const e of state.ledger) {
-      if (!e.key.startsWith('res:')) continue;
-      const cur = sums.get(e.key) || { xp: 0, gold: 0, n: 0, sid: e.sid, aId: e.aId, label: e.label };
-      cur.xp += e.xp; cur.gold += e.gold; cur.n++;
-      sums.set(e.key, cur);
-    }
+    // Current ledger sums per result key (from the incremental index).
+    const sums = ledgerIndex(state.ledger).sums;
 
     const entries = [];
     let alreadyRewarded = 0;
-    const keys = new Set([...targets.keys(), ...sums.keys()]);
+    const keys = new Set(targets.keys());
+    for (const [k, cur] of sums) if (inScope(scope, cur.sid)) keys.add(k);
     for (const key of keys) {
       const t = targets.get(key);
-      const cur = sums.get(key) || { xp: 0, gold: 0, n: 0 };
+      const cur = Object.assign({ xp: 0, gold: 0, n: 0 }, sums.get(key)); // copy: the index is live
       const dx = (t ? t.xp : 0) - cur.xp;
       const dg = (t ? t.gold : 0) - cur.gold;
       if (dx === 0 && dg === 0) {
@@ -287,14 +333,14 @@
           : 'Result no longer qualifies — reward reversed, not deleted',
       });
     }
-    state.ledger.push.apply(state.ledger, entries);
+    pushAll(state.ledger, entries);
 
     // One-time achievements. Loop because achievement XP can unlock level badges.
     const newAch = [];
     state.achievements = state.achievements || {};
     for (let pass = 0; pass < 3; pass++) {
       let found = false;
-      for (const s of state.students) {
+      for (const s of pupils) {
         const st = achievementStats(state, s.id, targets);
         const sum = studentSummary(state, s.id);
         const owned = state.achievements[s.id] = state.achievements[s.id] || {};
@@ -316,7 +362,7 @@
     // Level changes and appearance unlocks (unlocks are kept even if a correction lowers XP).
     state.peak = state.peak || {};
     const levelUps = [], levelDowns = [], unlocks = [];
-    for (const s of state.students) {
+    for (const s of pupils) {
       const b = before[s.id];
       const a = studentSummary(state, s.id);
       if (a.level > b.level) levelUps.push({ sid: s.id, from: b.level, to: a.level, title: a.title });
@@ -342,7 +388,7 @@
   const Engine = {
     RULES, LEVELS, UNLOCKS, STAGES, ACHIEVEMENTS, SCORE_STATUSES, ACTIVITY_STATUSES, SCORED,
     pct, baseXp, coinsFor, fmtPct, levelInfo, stageFor, validateScore,
-    computeTargets, reconcile, totals, studentSummary, byDate,
+    computeTargets, reconcile, scopeFor, totals, studentSummary, byDate,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   else root.Engine = Engine;
