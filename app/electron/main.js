@@ -30,7 +30,12 @@ const API_METHODS = {
   // M2: workspace structure, pupils and enrollment
   getYearOverview: { read: true }, updateProfile: {}, createYear: {}, renameYear: {}, saveGrade: {}, saveClass: {}, saveSubject: {},
   setArchived: {}, addPupils: {}, enrollPupil: {}, movePupil: {}, leaveClass: {}, archivePupil: {},
+  // M3: assessment details and the projector read model
+  updateAssessment: {}, getDisplayData: { read: true },
 };
+// The projector window may only read its own payload and change display settings (no scores, no other data).
+const DISPLAY_METHODS = new Set(['getDisplayData', 'saveDisplaySettings']);
+const DISPLAY_CHANNELS = new Set(['app:startup', 'api:call']);
 
 let data, mainWin, displayWin;
 const autoBackup = () => { try { data.autoBackupIfDue(); } catch (e) { console.error('Automatic backup failed:', e.message); } };
@@ -101,9 +106,11 @@ const parentOf = (ev) => BrowserWindow.fromWebContents(ev.sender) || mainWin;
 
 // ---- IPC -------------------------------------------------------------------------------
 /** Register a handler that only answers the app's own top-level page. */
+const isDisplaySender = (ev) => !!displayWin && !displayWin.isDestroyed() && ev.sender === displayWin.webContents;
 function handle(channel, fn) {
   ipcMain.handle(channel, (ev, ...args) => {
     if (!ev.senderFrame || ev.senderFrame.parent !== null || !isAppPage(ev.senderFrame.url)) throw new Error('Refused: untrusted sender');
+    if (isDisplaySender(ev) && !DISPLAY_CHANNELS.has(channel)) throw new Error('Refused: not available in the classroom display');
     return fn(ev, ...args);
   });
 }
@@ -115,6 +122,7 @@ function registerIpc() {
   handle('api:call', (ev, method, args) => {
     const spec = Object.prototype.hasOwnProperty.call(API_METHODS, method) ? API_METHODS[method] : null;
     if (!spec) throw new Error('Unknown request: ' + String(method));
+    if (isDisplaySender(ev) && !DISPLAY_METHODS.has(method)) throw new Error('Refused: not available in the classroom display');
     const ws = data.requireWorkspace();
     const result = ws.api[method](args && typeof args === 'object' ? args : {});
     if (method === 'setupWorkspace') autoBackup(); // first backup as soon as a workspace exists

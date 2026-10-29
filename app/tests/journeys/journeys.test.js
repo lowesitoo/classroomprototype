@@ -205,6 +205,86 @@ test('M2: sections, class move, duplicate check, second year and switching throu
   assert.deepEqual(page.errors(), []);
 });
 
+const clickAct = (page, act) => page.eval(`(() => { const d = document.querySelector('#as-tools'); if (d) d.open = true;
+  const b = document.querySelector('[data-act="${act}"]'); if (!b) throw new Error('no button ${act}'); b.click(); return 1; })()`);
+
+test('M3: rename, archive (results stay visible), restore, delete a draft, per-subject XP, projector payload', { skip, timeout: 150000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes']);
+  const ana = await page.eval(`CQ.state.students.find((p) => p.firstName === 'Ana').id`);
+  const xp = () => page.eval(`Engine.totals(CQ.state, '${ana}').xp`);
+
+  // Two subjects, one level.
+  const math = await createQuiz(page, 'Math Quiz 1');
+  await focusRow(page, ana); await page.type('18');
+  await saveGrid(page);
+  await route(page, '#/scores?new=1', `!!document.querySelector('#quick-new')`);
+  await page.eval(`(() => { const s = document.querySelector('#qn-subj'); s.value = [...s.options].find((o) => o.textContent === 'English 4').value;
+    document.querySelector('#qn-title').value = 'Reading 1'; document.querySelector('#qn-max').value = '10'; document.querySelector('#quick-new').requestSubmit(); return 1; })()`);
+  await H.waitFor(() => page.eval(`CQ.state.assessments.some((a) => a.title === 'Reading 1') && !!document.querySelector('#entry-table')`), 'English quiz');
+  await focusRow(page, ana); await page.type('9');
+  await saveGrid(page);
+  const total = await xp();
+
+  await route(page, `#/heroes/${ana}`, `!!document.querySelector('.subj-xp')`);
+  const breakdown = await page.eval(`[...document.querySelectorAll('.subj-xp li')].map((li) => [li.querySelector('.sx-name').textContent, li.querySelector('.sx-xp').textContent])`);
+  const names = breakdown.map((r) => r[0]);
+  assert.ok(names.includes('Math 4') && names.includes('English 4'), 'both subjects listed: ' + JSON.stringify(breakdown));
+  assert.equal(breakdown.reduce((n, r) => n + Number(r[1].replace(/[^\d-]/g, '')), 0), total, 'the breakdown adds up to the one total');
+  assert.equal(await page.eval(`document.querySelectorAll('.m-title .lvl, .m-title').length`), 1, 'one level shown');
+
+  // Rename a saved assessment: title changes, category/date are locked.
+  await route(page, `#/scores?a=${math}`, `!!document.querySelector('#as-edit')`);
+  assert.equal(await page.eval(`document.querySelector('#ae-cat').disabled && document.querySelector('#ae-date').disabled`), true);
+  await page.eval(`(() => { document.querySelector('#as-tools').open = true; document.querySelector('#ae-title').value = 'Math Quiz 1 · Fractions';
+    document.querySelector('#as-edit').requestSubmit(); return 1; })()`);
+  await H.waitFor(() => page.eval(`CQ.state.assessments.some((a) => a.id === '${math}' && a.title === 'Math Quiz 1 · Fractions')`), 'renamed');
+  assert.equal(await xp(), total, 'renaming changes no rewards');
+
+  // Archive: confirm inline; rewards reversed; results still visible to the teacher.
+  await clickAct(page, 'ask-archive');
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-act="do-archive"]')`), 'archive confirmation');
+  await clickAct(page, 'cancel');
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-act="ask-archive"]')`), 'cancel keeps it');
+  assert.equal(await page.eval('CQ.state.archived.length'), 0);
+  await clickAct(page, 'ask-archive');
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-act="do-archive"]')`), 'archive confirmation');
+  await clickAct(page, 'do-archive');
+  await H.waitFor(() => page.eval(`CQ.state.archived.length === 1 && !CQ.state.assessments.some((a) => a.id === '${math}') && !!document.querySelector('#archived-list')`), 'archived');
+  assert.ok((await xp()) < total, 'its rewards were reversed');
+  const archivedText = await page.eval(`(() => { const d = document.querySelector('#archived-list'); d.open = true; return d.innerText; })()`);
+  assert.match(archivedText, /Math Quiz 1 · Fractions/);
+  assert.match(archivedText, /Ana Santos\s+18 \/ 20/, 'archived results stay visible to the teacher');
+
+  // Restore: rewards back exactly once.
+  await page.eval(`document.querySelector('[data-act="restore"]').click(), 1`);
+  await H.waitFor(() => page.eval(`CQ.state.archived.length === 0 && location.hash.includes('${math}')`), 'restored');
+  assert.equal(await xp(), total, 'restored to the same total');
+
+  // A draft (never saved) can be deleted.
+  const draft = await createQuiz(page, 'Spare quiz');
+  await clickAct(page, 'ask-delete');
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-act="do-delete"]')`), 'delete confirmation');
+  await clickAct(page, 'do-delete');
+  await H.waitFor(() => page.eval(`!CQ.state.assessments.some((a) => a.id === '${draft}')`), 'draft deleted');
+
+  // Projector: its own payload, no score fields, and no access to other data.
+  await route(page, '#/dashboard', `!!document.querySelector('a[href="#/display"]')`);
+  await page.eval(`document.querySelector('a[href="#/display"]').click(), 1`);
+  const disp = await app.page('window=display');
+  await H.waitFor(() => disp.eval(`!!document.querySelector('.display') && !!CQ.display`), 'display rendered');
+  assert.equal(await disp.eval('CQ.state'), null, 'the projector never loads the teacher view');
+  const keys = await disp.eval(`(() => { const out = new Set(); (function walk(o) { if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) { out.add(k); walk(v); } })(CQ.display); return [...out]; })()`);
+  for (const k of ['score', 'max', 'results', 'detail', 'ledger', 'entries']) assert.equal(keys.includes(k), false, 'no "' + k + '" in the display payload');
+  const refused = await disp.eval(`window.cq.call('getClassView', {}).then(() => 'allowed', (e) => String(e.message))`);
+  assert.match(refused, /not available in the classroom display/);
+  assert.match(await disp.eval(`window.cq.backupStatus().then(() => 'allowed', (e) => String(e.message))`), /not available in the classroom display/);
+  assert.deepEqual(page.errors().concat(disp.errors()), []);
+});
+
 test('upgrade from 0.1: migration review, legacy label offered, history preserved, make-up journey', { skip, timeout: 120000 }, async () => {
   const dir = H.tempDir('cq-journey-');
   fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
@@ -270,7 +350,8 @@ test('projector window: celebrates, no raw scores, settings sync, closes', { ski
   // class-quest bar shows the whole class's shared XP progress; that is allowed.)
   const shown = await disp.eval(`[...document.querySelectorAll('.d-grid, .d-party')].map((e) => e.innerText).join(' ')`);
   assert.doesNotMatch(shown, /\d+\s*%|\b\d+\s*\/\s*(10|20|25|50)\b/, 'no percentages or raw scores on the projector');
-  const raw = await disp.eval(`(() => { const s = CQ.state; const out = [];
+  assert.equal(await disp.eval('CQ.state'), null, 'the projector has only its display payload');
+  const raw = await main.eval(`(() => { const s = CQ.state; const out = [];
     for (const a of s.assessments) for (const [pid, r] of Object.entries(s.results[a.id] || {})) if (r.score != null) out.push(r.score + '/' + a.max);
     return out; })()`);
   for (const r of new Set(raw)) assert.equal(shown.includes(r), false, 'raw score ' + r + ' shown');

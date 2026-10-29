@@ -2,11 +2,6 @@
 // Recorded as pending (todo) so they appear in every run until implemented.
 const test = require('node:test');
 
-// M3 — assessments, progression, projector
-test.todo('M3: archive / restore / delete-draft from the UI; archived results stay visible to the teacher');
-test.todo('M3: per-subject XP breakdown in the teacher view; one level per pupil per year');
-test.todo('M3: projector reads a dedicated display payload without any score fields');
-
 // M4 — year lifecycle and carry-over
 test.todo('M4: complete a year (typed confirmation) → read-only; reopen is logged; year events append-only');
 test.todo('M4: new-year wizard: carry over / CSV / fresh; cancel changes nothing; everyone starts at L1, 0 XP, 0 gold');
