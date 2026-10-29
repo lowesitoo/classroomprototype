@@ -235,6 +235,104 @@ function createWorkspace(db, file) {
     return batch;
   }
 
+  /** The class to open: the one asked for, else the last one opened, else the newest active one. */
+  function currentClass(classId) {
+    let ctx = (classId || kvGet('currentClass', null)) && classContext(classId || kvGet('currentClass', null));
+    if (!ctx) {
+      const first = q(`SELECT c.id FROM classes c JOIN grades g ON g.id = c.grade_id JOIN academic_years y ON y.id = g.year_id
+        WHERE c.archived_at IS NULL ORDER BY (y.status = 'active') DESC, y.created_at DESC, g.sort, c.sort LIMIT 1`).get();
+      need(first, 'No class yet');
+      ctx = classContext(first.id);
+    }
+    return ctx;
+  }
+
+  /**
+   * XP per pupil per subject for one year. Rows without a subject are grouped as opening XP carried
+   * in from version 0.1 ("carry:" keys) or as "Badges & other".
+   */
+  function subjectXp(yearId) {
+    const out = {};
+    for (const r of q(`SELECT l.pupil_id, l.subject_id, s.name, CASE WHEN l.subject_id IS NULL AND l.key LIKE 'carry:%' THEN 1 ELSE 0 END AS carry, SUM(l.xp) AS xp
+      FROM ledger l LEFT JOIN subjects s ON s.id = l.subject_id WHERE l.year_id = ? GROUP BY l.pupil_id, l.subject_id, carry ORDER BY xp DESC`).all(yearId)) {
+      if (!r.xp) continue;
+      const name = r.subject_id ? r.name : r.carry ? 'Earlier XP (before this app)' : 'Badges & other';
+      (out[r.pupil_id] = out[r.pupil_id] || []).push({ subjectId: r.subject_id, name, xp: r.xp });
+    }
+    return out;
+  }
+
+  /**
+   * The projector's read model: only what the classroom display shows. It is derived here so the
+   * display window never receives results, scores, percentages or ledger details.
+   */
+  function displayData(ctx) {
+    const st = engineState(ctx.year_id);
+    const roster = rosterIds(ctx.class_id, ctx.year_id);
+    const pupils = st.students.filter((s) => roster.has(s.id));
+    const isCarry = (e) => e.key.startsWith('carry:');
+    const mine = st.ledger.filter((e) => roster.has(e.sid));
+    const since = st.ledger.reduce((m, e) => Math.max(m, Date.parse(e.at)), 0) - 14 * 864e5;
+    const recent = mine.filter((e) => !isCarry(e) && Date.parse(e.at) >= since);
+    const scored = st.assessments.filter((a) => a.finalized && a.kind === 'score').sort(E.byDate);
+    const avgRecent = (sid) => {
+      const h = scored.map((a) => { const r = (st.results[a.id] || {})[sid]; return r && E.SCORED.has(r.status) && r.score != null ? E.pct(r.score, a.max) : null; })
+        .filter((x) => x != null).slice(-3);
+      return h.length ? h.reduce((x, y) => x + y, 0) / h.length : null;
+    };
+    const slim = (b) => b && {
+      id: b.id,
+      levelUps: b.levelUps.filter((l) => roster.has(l.sid)).map((l) => ({ sid: l.sid, to: l.to, title: l.title })),
+      unlocks: b.unlocks.filter((u) => roster.has(u.sid)).map((u) => ({ sid: u.sid, item: { name: u.item.name } })),
+      achievements: b.achievements.filter((x) => roster.has(x.sid)).map((x) => ({ sid: x.sid, id: x.id })),
+    };
+    const celebrations = [];
+    for (const b of st.batches.slice().reverse()) {
+      if (b.id === 'b1') continue;
+      for (const l of b.levelUps) {
+        if (!roster.has(l.sid) || celebrations.some((x) => x.sid === l.sid)) continue;
+        const u = b.unlocks.filter((x) => x.sid === l.sid).pop();
+        celebrations.push({ sid: l.sid, to: l.to, title: l.title, unlock: u ? u.item.name : null });
+      }
+      if (celebrations.length >= 6) break;
+    }
+    const moments = (sid) => {
+      const set = new Set();
+      for (const e of recent) {
+        if (e.sid !== sid || e.kind !== 'award') continue;
+        if (e.label === 'Improvement bonus') set.add('Getting stronger');
+        if (e.label === 'Personal best') set.add('Personal best!');
+      }
+      return Array.from(set);
+    };
+    const badgeWall = {};
+    st.batches.filter((b) => Date.parse(b.at) >= since).forEach((b) => b.achievements.forEach((x) => {
+      if (x.id === 'century' || x.id === 'first_steps' || !roster.has(x.sid)) return;
+      (badgeWall[x.id] = badgeWall[x.id] || new Set()).add(x.sid);
+    }));
+    const lastId = kvGet('lastReportId', null);
+    const last = st.batches.find((b) => b.id === lastId);
+    return {
+      version: 1,
+      className: classLabel(ctx),
+      yearName: ctx.year_name,
+      quest: kvGet('quest', DEFAULT_QUEST),
+      questXp: mine.reduce((n, e) => (isCarry(e) ? n : n + e.xp), 0),
+      display: kvGet('display', DEFAULT_DISPLAY),
+      pupils: pupils.map((s) => { const sum = E.studentSummary(st, s.id);
+        return { id: s.id, name: s.name, displayName: s.displayName, archetype: s.archetype, skin: s.skin, hair: s.hair, hairStyle: s.hairStyle,
+          level: sum.level, appearanceLevel: sum.appearanceLevel }; }),
+      celebrations,
+      rising: pupils.map((s) => ({ sid: s.id, moments: moments(s.id) })).filter((x) => x.moments.length).slice(0, 5),
+      badgeWall: Object.entries(badgeWall).map(([id, set]) => ({ id, count: set.size })),
+      excellence: pupils.filter((s) => { const v = avgRecent(s.id); return v != null && v >= 0.9; }).map((s) => s.id),
+      leaders: pupils.map((s) => ({ sid: s.id, xp: recent.reduce((n, e) => (e.sid === s.id ? n + e.xp : n), 0) })).sort((a, b) => b.xp - a.xp).slice(0, 5),
+      lastBatch: slim(last),
+      lastLevelUpBatch: slim(st.batches.filter((b) => b.levelUps.some((l) => roster.has(l.sid))).pop()),
+      celebratedLast: !!(last && kvGet('celebrated', {})[last.id]),
+    };
+  }
+
   // ---- validation of score entries ------------------------------------------------------------
   const SCORE_STATUSES = new Set(E.SCORE_STATUSES.map((s) => s.id));
   const ACTIVITY_STATUSES = new Set(E.ACTIVITY_STATUSES.map((s) => s.id));
@@ -303,15 +401,7 @@ function createWorkspace(db, file) {
     getClassView(args) {
       const p = profile();
       need(p, 'No workspace yet');
-      let classId = args && args.classId;
-      if (!classId) classId = kvGet('currentClass', null);
-      let ctx = classId && classContext(classId);
-      if (!ctx) {
-        const first = q(`SELECT c.id FROM classes c JOIN grades g ON g.id = c.grade_id JOIN academic_years y ON y.id = g.year_id
-          WHERE c.archived_at IS NULL ORDER BY (y.status = 'active') DESC, y.created_at DESC, g.sort, c.sort LIMIT 1`).get();
-        need(first, 'No class yet');
-        ctx = classContext(first.id);
-      }
+      const ctx = currentClass(args && args.classId);
       const yearId = ctx.year_id;
       const st = engineState(yearId);
       const roster = rosterIds(ctx.class_id, yearId);
@@ -322,6 +412,10 @@ function createWorkspace(db, file) {
       const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
       const results = {};
       for (const a of classAssessments) results[a.id] = st.results[a.id] || {};
+      // Archived assessments stay visible to the teacher (D6), with their results, outside the reward screens.
+      const archived = q("SELECT a.*, s.name AS subject_name FROM assessments a JOIN subjects s ON s.id = a.subject_id WHERE s.class_id = ? AND a.status = 'archived' ORDER BY a.date, a.created_at")
+        .all(ctx.class_id).map((a) => ({ id: a.id, title: a.title, subject: a.subject_name, category: a.category, kind: a.kind,
+          max: a.max == null ? undefined : a.max, date: a.date, results: st.results[a.id] || {} }));
       return {
         version: 2,
         context: { yearId, yearName: ctx.year_name, yearStatus: ctx.year_status, gradeName: ctx.grade_name, className: ctx.class_name, classId: ctx.class_id, subjects },
@@ -331,6 +425,8 @@ function createWorkspace(db, file) {
         assessments: classAssessments.map((a) => ({ id: a.id, title: a.title, subject: subjectName.get(a.subject_id), subjectId: a.subject_id,
           category: a.category, kind: a.kind, max: a.max == null ? undefined : a.max, date: a.date, finalized: a.status === 'final', pending: a.status === 'draft' })),
         results,
+        archived,
+        subjectXp: subjectXp(yearId),
         ledger: st.ledger,
         achievements: st.achievements,
         batches: st.batches,
@@ -471,6 +567,35 @@ function createWorkspace(db, file) {
         audit('assessment_deleted', a.year_id, { assessment: a.title, id: a.id });
         return { ok: true };
       });
+    },
+
+    /**
+     * Edit an assessment's details. The title can always change (past reward labels keep the old
+     * text, D4). Category and date decide which quizzes are compared for bonuses, so they are
+     * locked once results have been rewarded.
+     */
+    updateAssessment(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'updateAssessment', () => {
+        const a = assessmentContext(args.assessmentId);
+        need(a, 'Assessment not found');
+        activeYear(a.year_id);
+        need(a.status !== 'archived', 'This assessment is archived. Restore it first.');
+        const title = args.title === undefined ? a.title : text(args.title, 'Title', 120);
+        const category = args.category === undefined ? a.category : text(args.category, 'Category', 60);
+        const date = args.date === undefined ? a.date : args.date;
+        need(/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date + 'T00:00:00Z')), 'Date must be a valid date');
+        if (a.status !== 'draft') need(category === a.category && date === a.date, 'Category and date are locked after results are saved, to keep past rewards comparable');
+        q('UPDATE assessments SET title = ?, category = ?, date = ? WHERE id = ?').run(title, category, date, a.id);
+        if (a.status !== 'draft' && title !== a.title) audit('assessment_renamed', a.year_id, { id: a.id, from: a.title, to: title });
+        return { ok: true };
+      });
+    },
+
+    /** Read model for the projector window (see displayData). */
+    getDisplayData(args) {
+      need(profile(), 'No workspace yet');
+      return displayData(currentClass(args && args.classId));
     },
 
     /** Autosave of an unsaved score grid (no rewards). */

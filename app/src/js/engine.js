@@ -271,7 +271,7 @@
   }
 
   /** "Math 4" and "Math" are the same subject family for subject badges (grade number ignored). */
-  function subjectFamily(name) { return String(name || '').trim().replace(/s+d+$/, '').toLowerCase(); }
+  function subjectFamily(name) { return String(name || '').trim().replace(/\s+\d+$/, '').toLowerCase(); }
 
   function achievementMet(id, st, sum) {
     const n = (subj) => st.scoredBySubject[subjectFamily(subj)] || 0;
@@ -395,7 +395,7 @@
   const Engine = {
     RULES, LEVELS, UNLOCKS, STAGES, ACHIEVEMENTS, SCORE_STATUSES, ACTIVITY_STATUSES, SCORED,
     pct, baseXp, coinsFor, fmtPct, levelInfo, stageFor, validateScore,
-    computeTargets, reconcile, scopeFor, totals, studentSummary, byDate,
+    computeTargets, reconcile, scopeFor, totals, studentSummary, byDate, subjectFamily,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   else root.Engine = Engine;

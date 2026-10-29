@@ -564,3 +564,18 @@ a.chip-btn { text-decoration: none; display: inline-block; }
 .quest-bar.low span { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
 .entry-table td.tags { display: table-cell; }
 .entry-table td.tags .tag { margin: 2px 4px 2px 0; }
+/* M3: per-subject XP (hero detail) */
+.subj-xp { list-style: none; margin: 0 0 18px; padding: 0; display: grid; gap: 6px; }
+.subj-xp li { display: grid; grid-template-columns: minmax(90px, 160px) 1fr auto; gap: 10px; align-items: center; font-size: 14px; }
+.subj-xp .sx-bar { height: 10px; border-radius: 6px; background: rgba(0,0,0,.08); overflow: hidden; }
+.subj-xp .sx-bar span { display: block; height: 100%; background: var(--accent, #6b4fd8); border-radius: 6px; }
+.subj-xp .sx-xp { font-variant-numeric: tabular-nums; font-weight: 600; }
+/* M3: assessment details, archive and the archived list */
+.as-tools form.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 10px; }
+.as-danger { margin-top: 12px; border-top: 1px solid rgba(0,0,0,.08); padding-top: 10px; }
+.archived-list .arch-item { border-top: 1px solid rgba(0,0,0,.08); padding: 10px 0; }
+.archived-list .arch-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.archived-list .arch-head .btn { margin-left: auto; }
+.table.compact td { padding: 4px 8px; font-size: 14px; }
+/* details.mini grows to the full row in flex rows; in the column-flex view it must keep its own height */
+.view > details.mini[open] { flex-basis: auto; }

@@ -14,6 +14,7 @@
   const IS_DISPLAY_WINDOW = new URLSearchParams(location.search).get('window') === 'display';
 
   let state = null;
+  let dd = null; // projector window: the display payload (getDisplayData) instead of `state`
   let startup = null; // { state: 'setup' | 'migration' | 'ready' }
   let cleanups = [];
 
@@ -37,6 +38,7 @@
     if (r.ok) { toast('Backup saved'); await refreshBackupInfo(); render({ keepScroll: true }); }
   }
   async function reloadFromHost() {
+    if (IS_DISPLAY_WINDOW) { dd = await host.call('getDisplayData', {}); return; }
     state = await host.call('getClassView', {});
     structure = await host.call('getContext', {});
   }
@@ -86,7 +88,8 @@
   function recentXp(sid, since) {
     return state.ledger.reduce((n, e) => (e.sid === sid && !isCarry(e) && Date.parse(e.at) >= since ? n + e.xp : n), 0);
   }
-  function termXp() { return state.ledger.reduce((n, e) => (isCarry(e) ? n : n + e.xp), 0); }
+  // The class quest counts this class's pupils only (the ledger covers the whole year).
+  function termXp() { const on = new Set(state.students.map((s) => s.id)); return state.ledger.reduce((n, e) => (isCarry(e) || !on.has(e.sid) ? n : n + e.xp), 0); }
   function scoredHistory(sid) {
     return state.assessments.filter((a) => a.finalized && a.kind === 'score').sort(E.byDate).map((a) => {
       const r = (state.results[a.id] || {})[sid];
@@ -321,7 +324,8 @@
       return `${pageHead('Quick Score Entry', 'One grid for the whole class. Type a score, press <kbd>Enter</kbd> to move down.')}
       <section class="card"><h3>No assessments yet</h3><p class="muted">Create your first assessment for ${esc(state.classInfo.name)}.
       Each assessment belongs to one subject.</p></section>
-      ${quickNewForm(true)}`;
+      ${quickNewForm(true)}
+      ${archivedList()}`;
     },
     html(route) {
       const pendingFirst = state.assessments.filter((x) => !x.finalized);
@@ -350,6 +354,7 @@
       </section>
 
       ${quickNewForm(showNew)}
+      ${assessmentTools(a)}
 
       ${a.finalized ? `<div class="notice">${icon('shield')} <div><strong>Correction mode.</strong> These results were already rewarded. Saving recalculates and posts only the <em>difference</em> to the ledger — rewards are never granted twice.</div></div>` : ''}
 
@@ -375,10 +380,12 @@
         <div class="save-status" id="save-status"></div>
         <div class="save-totals" id="save-totals"></div>
         <button class="btn btn-primary btn-lg" id="save-btn" type="button">${a.finalized ? 'Save corrections' : 'Save results &amp; award rewards'}</button>
-      </div>`;
+      </div>
+      ${archivedList()}`;
     },
 
     mount() {
+      bindArchived();
       if (!this.aId || !assessment(this.aId)) { bindQuickNew(); return; }
       const a = assessment(this.aId);
       let draft = getDraft(a);
@@ -506,6 +513,7 @@
 
       $('#as-select').addEventListener('change', (ev) => { location.hash = '#/scores?a=' + ev.target.value; });
       bindQuickNew();
+      bindAssessmentTools(a);
       const saveBtn = $('#save-btn');
       saveBtn.addEventListener('click', async () => {
         saveBtn.disabled = true; // prevents double submission; the request id also makes repeats harmless
@@ -530,6 +538,95 @@
       max: a.kind === 'score' && !a.finalized ? draft.max : undefined });
     await reloadFromHost();
     return r;
+  }
+  /** Details, archive (saved) or delete (never saved) for the open assessment. */
+  function assessmentTools(a) {
+    const locked = a.finalized ? 'disabled title="Locked after saving, to keep past rewards comparable"' : '';
+    return `
+      <details class="card mini as-tools" id="as-tools">
+        <summary>Assessment details &amp; actions</summary>
+        <form id="as-edit" class="row">
+          <div class="field grow"><label for="ae-title">Title</label><input id="ae-title" name="title" maxlength="120" required value="${esc(a.title)}"></div>
+          <div class="field"><label for="ae-cat">Category</label><input id="ae-cat" name="category" maxlength="60" required value="${esc(a.category)}" ${locked}></div>
+          <div class="field"><label for="ae-date">Date</label><input id="ae-date" name="date" type="date" required value="${esc(a.date)}" ${locked}></div>
+          <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Save details</button></div>
+        </form>
+        <div class="as-danger" id="as-danger">
+          ${a.finalized
+            ? `<p class="muted small">Archiving takes this assessment's rewards back out of the year (posted as reversals, never deleted). Its results stay visible to you and it can be restored.</p>
+               <button class="btn btn-ghost btn-sm" type="button" data-act="ask-archive">Archive assessment…</button>`
+            : `<p class="muted small">This assessment has no saved results yet, so it can be deleted.</p>
+               <button class="btn btn-ghost btn-sm" type="button" data-act="ask-delete">Delete draft…</button>`}
+        </div>
+      </details>`;
+  }
+  function bindAssessmentTools(a) {
+    const form = $('#as-edit');
+    if (!form) return;
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const args = { requestId: newRequestId(), assessmentId: a.id, title: form.elements.title.value.trim() };
+      if (!a.finalized) { args.category = form.elements.category.value.trim(); args.date = form.elements.date.value; }
+      await call('updateAssessment', args);
+      await reloadFromHost(); toast('Details saved'); render({ keepScroll: true });
+    });
+    const box = $('#as-danger');
+    box.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-act]');
+      if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'ask-archive' || act === 'ask-delete') {
+        const archive = act === 'ask-archive';
+        box.innerHTML = `<div class="notice warn"><div><strong>${archive ? 'Archive' : 'Delete'} “${esc(a.title)}”?</strong>
+          ${archive ? 'Its XP and gold are reversed in the reward history; restoring awards them again.' : 'The draft is removed. This cannot be undone.'}
+          <div class="row-actions left"><button class="btn btn-primary btn-sm" type="button" data-act="${archive ? 'do-archive' : 'do-delete'}">${archive ? 'Archive' : 'Delete draft'}</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-act="cancel">Cancel</button></div></div></div>`;
+        return;
+      }
+      if (act === 'cancel') { render({ keepScroll: true }); return; }
+      b.disabled = true;
+      try {
+        if (act === 'do-archive') await call('archiveAssessment', { requestId: newRequestId(), assessmentId: a.id });
+        else await call('deleteDraftAssessment', { requestId: newRequestId(), assessmentId: a.id });
+        await reloadFromHost();
+        toast(act === 'do-archive' ? 'Assessment archived' : 'Draft deleted');
+        if (location.hash === '#/scores') render(); else location.hash = '#/scores';
+      } catch (e) { b.disabled = false; }
+    });
+  }
+  /** Archived assessments stay visible to the teacher (D6), read-only, with a Restore button. */
+  function archivedList() {
+    const list = state.archived || [];
+    if (!list.length) return '';
+    const label = (st) => esc(String(st).replace(/_/g, ' '));
+    const cell = (a, r) => (a.kind === 'activity' ? (r.status === 'done' ? '✓' : label(r.status))
+      : r.score != null ? `${fmt(r.score)} / ${fmt(a.max)}` : label(r.status));
+    const pupils = state.students.concat(state.otherPupils || []);
+    return `
+      <details class="card mini archived-list" id="archived-list">
+        <summary>Archived assessments <span class="muted">(${list.length})</span> <span class="tag-private">Teacher view</span></summary>
+        ${list.map((a) => `<div class="arch-item" data-aid="${esc(a.id)}">
+          <div class="arch-head">${subjectChip(a.subject)} <strong>${esc(a.title)}</strong> <span class="muted small">${esc(a.category)} · ${fmtDate(a.date + 'T12:00:00')}</span>
+            <button class="btn btn-ghost btn-sm" type="button" data-act="restore" data-id="${esc(a.id)}">Restore</button></div>
+          <table class="table compact"><tbody>${pupils.filter((s) => a.results[s.id]).map((s) =>
+            `<tr><td>${esc(s.name)}</td><td class="r">${cell(a, a.results[s.id])}</td></tr>`).join('') || '<tr><td class="muted">No results</td></tr>'}</tbody></table>
+        </div>`).join('')}
+      </details>`;
+  }
+  function bindArchived() {
+    const box = $('#archived-list');
+    if (!box) return;
+    box.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-act="restore"]');
+      if (!b) return;
+      b.disabled = true;
+      try {
+        await call('restoreAssessment', { requestId: newRequestId(), assessmentId: b.dataset.id });
+        await reloadFromHost();
+        toast('Assessment restored');
+        location.hash = '#/scores?a=' + b.dataset.id;
+      } catch (e) { b.disabled = false; }
+    });
   }
   function quickNewForm(show) {
     if (!(state.context.subjects || []).length) {
@@ -715,9 +812,21 @@
       </div></section>`;
   }
 
+  /** One level per pupil per year; this shows which subjects the XP came from (teacher view). */
+  function subjectBreakdown(sid, total) {
+    const rows = (state.subjectXp || {})[sid] || [];
+    if (!rows.length) return '';
+    const top = Math.max(1, ...rows.map((r) => r.xp));
+    return `<h3>XP by subject <span class="tag-private">Teacher view</span></h3>
+      <p class="muted small">All subjects add up to one level for ${esc(state.context.yearName)}: ${fmt(total)} XP in total.</p>
+      <ul class="subj-xp">${rows.map((r) => `<li data-subject-id="${esc(r.subjectId || '')}"><span class="sx-name">${esc(r.name)}</span>
+        <span class="sx-bar"><span style="width:${Math.max(2, Math.round((Math.max(0, r.xp) / top) * 100))}%"></span></span><span class="sx-xp">${fmt(r.xp)} XP</span></li>`).join('')}</ul>`;
+  }
+
   // =============================================================================
   // 4. Character Progression
   // =============================================================================
+  const SAMPLE_HERO = { archetype: 'mage', skin: 2, hair: '#2e1c12', hairStyle: 2 };
   const heroes = {
     filter: 'all',
     html(route) {
@@ -740,7 +849,7 @@
       ${pageHead('Character Progression', 'Every pupil is a hero whose look evolves at milestone levels. Click a hero for their full journey.')}
       <div class="evo-legend card">
         <span class="muted small">Evolution stages</span>
-        ${E.STAGES.map((st) => `<div class="evo-mini">${A.character(state.students[2], st.minLevel, { size: 46 })}<span>Lv ${st.minLevel}<br><strong>${esc(st.name)}</strong></span></div>`).join('<span class="evo-arrow">›</span>')}
+        ${E.STAGES.map((st) => `<div class="evo-mini">${A.character(state.students[2] || state.students[0] || SAMPLE_HERO, st.minLevel, { size: 46 })}<span>Lv ${st.minLevel}<br><strong>${esc(st.name)}</strong></span></div>`).join('<span class="evo-arrow">›</span>')}
       </div>
       <div class="chips" role="tablist">
         ${[['all', 'All heroes'], ['star', 'Academic stars'], ['rise', 'Rising stars'], ['lvl', 'Recently levelled up']].map(([k, l]) =>
@@ -782,6 +891,7 @@
               <select id="arch-select">${Object.entries(A.ARCH).map(([k, v]) => `<option value="${k}" ${k === s.archetype ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
           </div>
           <div class="m-body">
+            ${subjectBreakdown(s.id, sm.xp)}
             <h3>Evolution</h3>
             <div class="evo-track">${STAGE_LEVELS.map((lv, i) => {
               const unlocked = sm.appearanceLevel >= lv;
@@ -823,24 +933,23 @@
   // =============================================================================
   // 5. Classroom Display Mode
   // =============================================================================
+  // The projector window renders only `dd`, the display payload from getDisplayData: it never
+  // receives results, scores or ledger details (and the main process refuses other requests from it).
   const display = {
     html() {
-      const ci = state.classInfo;
-      const opt = state.display;
+      if (!dd) {
+        return `${pageHead('Classroom Display', 'The display opens in its own window, ready for the projector.')}
+        <section class="card"><button class="btn btn-primary" type="button" id="open-display">${icon('screen')} Open the classroom display</button></section>`;
+      }
+      const opt = dd.display;
       const nm = (s) => displayName(s, opt.names);
-      const since = periodStart();
-      const txp = termXp();
-      const questPct = Math.min(100, Math.round((txp / ci.quest.goal) * 100));
-
-      const celebrations = this.celebrations();
-      const rising = state.students.map((s) => ({ s, m: growthMoments(s.id, since) })).filter((x) => x.m.length).slice(0, 5);
-      const badgeWall = {};
-      state.batches.filter((b) => Date.parse(b.at) >= since).forEach((b) => b.achievements.forEach((x) => {
-        if (x.id === 'century' || x.id === 'first_steps') return;
-        (badgeWall[x.id] = badgeWall[x.id] || new Set()).add(x.sid);
-      }));
-      const excellence = state.students.filter((s) => { const v = avgRecent(s.id); return v != null && v >= 0.9; });
-      const leaders = state.students.map((s) => ({ s, xp: recentXp(s.id, since) })).sort((a, b) => b.xp - a.xp).slice(0, 5);
+      const pupil = (sid) => dd.pupils.find((p) => p.id === sid);
+      const art = (s, size) => A.character(s, s.appearanceLevel, { size });
+      const questPct = Math.min(100, Math.round((dd.questXp / dd.quest.goal) * 100));
+      const celebrations = dd.celebrations.filter((c) => pupil(c.sid));
+      const rising = dd.rising.filter((x) => pupil(x.sid));
+      const excellence = dd.excellence.map(pupil).filter(Boolean);
+      const leaders = dd.leaders.filter((x) => pupil(x.sid));
       const topXp = Math.max(1, leaders[0] ? leaders[0].xp : 1);
 
       return `
@@ -848,11 +957,11 @@
         <div class="d-stars" aria-hidden="true"></div>
         <header class="d-head">
           <div class="d-crest">${A.star(20, 20, 18, '#f5c542').replace('<polygon', '<svg viewBox="0 0 40 40" width="46" height="46"><polygon') + '</svg>'}</div>
-          <div><h1>${esc(ci.name)}</h1><p>Our adventure in ${esc(state.context.yearName)}</p></div>
+          <div><h1>${esc(dd.className)}</h1><p>Our adventure in ${esc(dd.yearName)}</p></div>
           <div class="d-quest">
-            <div class="d-quest-top"><span>Class Quest · <strong>${esc(ci.quest.name)}</strong></span><span>${questPct}%</span></div>
+            <div class="d-quest-top"><span>Class Quest · <strong>${esc(dd.quest.name)}</strong></span><span>${questPct}%</span></div>
             <div class="d-quest-bar"><div style="width:${questPct}%"></div></div>
-            <div class="d-quest-foot">Together: ${fmt(txp)} / ${fmt(ci.quest.goal)} XP · Reward: ${esc(ci.quest.reward)}</div>
+            <div class="d-quest-foot">Together: ${fmt(dd.questXp)} / ${fmt(dd.quest.goal)} XP · Reward: ${esc(dd.quest.reward)}</div>
           </div>
         </header>
 
@@ -860,7 +969,7 @@
           <section class="d-panel d-spot">
             <h2>${icon('spark')} Level-Up Celebrations</h2>
             ${celebrations.length ? `<div class="spot-stage">${celebrations.map((c, i) => {
-              const s = student(c.sid);
+              const s = pupil(c.sid);
               return `<div class="spot-slide ${i === 0 ? 'on' : ''}">
                 <div class="spot-art">${A.character(s, c.to, { size: 250 })}</div>
                 <div class="spot-text"><div class="spot-name">${esc(nm(s)) || 'A hero'}</div>
@@ -873,29 +982,29 @@
           <section class="d-panel d-rise">
             <h2>${icon('up')} Rising Stars</h2>
             <p class="d-sub">Personal growth this fortnight</p>
-            <ul class="d-list">${rising.map((x) => `<li>${charOf(x.s, 54)}<span class="d-nm">${esc(nm(x.s)) || '&nbsp;'}</span>${x.m.map((m) => `<span class="d-tag ${m.startsWith('P') ? 'gold' : 'green'}">${m.startsWith('P') ? '★' : '↑'} ${esc(m)}</span>`).join('')}</li>`).join('') || '<li class="d-empty">Keep going — growth shows up here!</li>'}</ul>
+            <ul class="d-list">${rising.map((x) => { const s = pupil(x.sid); return `<li>${art(s, 54)}<span class="d-nm">${esc(nm(s)) || '&nbsp;'}</span>${x.moments.map((m) => `<span class="d-tag ${m.startsWith('P') ? 'gold' : 'green'}">${m.startsWith('P') ? '★' : '↑'} ${esc(m)}</span>`).join('')}</li>`; }).join('') || '<li class="d-empty">Keep going — growth shows up here!</li>'}</ul>
           </section>
 
           <section class="d-panel d-badges">
             <h2>${icon('badge')} New Badges</h2>
-            <div class="d-badge-wall">${Object.entries(badgeWall).map(([id, set]) => `<div class="d-badge">${A.badge(ACH[id], { size: 64 })}<strong>${esc(ACH[id].name)}</strong><span>${set.size} hero${set.size > 1 ? 'es' : ''}</span></div>`).join('') || '<p class="d-empty">Badges appear here.</p>'}</div>
+            <div class="d-badge-wall">${dd.badgeWall.filter((b) => ACH[b.id]).map((b) => `<div class="d-badge">${A.badge(ACH[b.id], { size: 64 })}<strong>${esc(ACH[b.id].name)}</strong><span>${b.count} hero${b.count > 1 ? 'es' : ''}</span></div>`).join('') || '<p class="d-empty">Badges appear here.</p>'}</div>
           </section>
 
           <section class="d-panel d-excel">
             <h2>${icon('star')} Hall of Excellence</h2>
             <p class="d-sub">Outstanding work on recent quests</p>
-            <div class="d-excel-row">${excellence.map((s) => `<div class="d-ex">${charOf(s, 64)}<span>${esc(nm(s))}</span></div>`).join('')}</div>
+            <div class="d-excel-row">${excellence.map((s) => `<div class="d-ex">${art(s, 64)}<span>${esc(nm(s))}</span></div>`).join('')}</div>
           </section>
 
           ${opt.leaderboard ? `<section class="d-panel d-lb">
             <h2>${icon('crown')} Quest Leaders</h2>
             <p class="d-sub">XP earned in the last 14 days — everyone's XP counts toward the Class Quest</p>
-            <ol class="d-lb-list">${leaders.map((x, i) => `<li><span class="d-rank r${i + 1}">${i + 1}</span>${charOf(x.s, 46)}<span class="d-nm">${esc(nm(x.s)) || 'Hero'}</span><span class="d-lb-bar"><span style="width:${Math.round((x.xp / topXp) * 100)}%"></span></span><span class="d-lb-xp">${fmt(x.xp)} XP</span></li>`).join('')}</ol>
+            <ol class="d-lb-list">${leaders.map((x, i) => { const s = pupil(x.sid); return `<li><span class="d-rank r${i + 1}">${i + 1}</span>${art(s, 46)}<span class="d-nm">${esc(nm(s)) || 'Hero'}</span><span class="d-lb-bar"><span style="width:${Math.round((x.xp / topXp) * 100)}%"></span></span><span class="d-lb-xp">${fmt(x.xp)} XP</span></li>`; }).join('')}</ol>
           </section>` : ''}
         </main>
 
         <footer class="d-party" aria-label="Our guild">
-          ${state.students.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${charOf(s, 64)}<span class="d-mlvl">Lv ${summary(s.id).level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
+          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 64)}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
         </footer>
 
         <div class="d-controls" role="toolbar" aria-label="Teacher display controls">
@@ -909,23 +1018,13 @@
       </div>`;
     },
 
-    // Latest level-ups first: from the newest saves, falling back to recent history.
-    celebrations() {
-      const out = [];
-      for (const b of state.batches.slice().reverse()) {
-        if (b.id === 'b1') continue;
-        for (const l of b.levelUps) {
-          if (out.some((x) => x.sid === l.sid)) continue;
-          const u = b.unlocks.filter((x) => x.sid === l.sid).pop();
-          out.push({ sid: l.sid, to: l.to, title: l.title, unlock: u ? u.item.name : null, batch: b.id });
-        }
-        if (out.length >= 6) break;
-      }
-      return out;
-    },
-
     mount() {
-      const opt = state.display;
+      if (!dd) {
+        const b = $('#open-display');
+        if (b) b.addEventListener('click', () => host.openDisplay());
+        return;
+      }
+      const opt = dd.display;
       const saveDisplay = () => call('saveDisplaySettings', { display: { leaderboard: opt.leaderboard, names: opt.names } }).catch(() => {});
       $('#dc-lb').addEventListener('click', () => { opt.leaderboard = !opt.leaderboard; saveDisplay(); render(); });
       $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; saveDisplay(); render(); });
@@ -948,10 +1047,9 @@
         cleanups.push(() => clearInterval(t));
       }
 
-      const last = state.batches.find((b) => b.id === state.lastBatchId);
-      state.celebrated = state.celebrated || {};
-      if (last && !state.celebrated[last.id] && (last.levelUps.length || last.achievements.length)) {
-        state.celebrated[last.id] = true;
+      const last = dd.lastBatch;
+      if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length)) {
+        dd.celebratedLast = true;
         call('saveDisplaySettings', { celebratedReportId: last.id }).catch(() => {});
         setTimeout(() => this.celebrate(false), 400);
       }
@@ -959,34 +1057,34 @@
 
     /** Brief, skippable celebration overlay for the latest save. */
     celebrate(manual) {
-      const host = $('#celebrate');
-      if (!host) return;
+      const box = $('#celebrate');
+      if (!box || !dd) return;
       // Auto-play covers the latest save; the button replays the latest save that had level-ups.
-      const latest = state.batches.find((b) => b.id === state.lastBatchId);
-      const last = manual ? (state.batches.filter((b) => b.levelUps.length).pop() || latest) : latest;
+      const last = manual ? (dd.lastLevelUpBatch || dd.lastBatch) : dd.lastBatch;
       if (!last) { if (manual) toast('No recent level-ups to celebrate'); return; }
-      const nm = (s) => displayName(s, state.display.names);
-      const cards = last.levelUps.map((l) => {
-        const s = student(l.sid);
+      const nm = (s) => displayName(s, dd.display.names);
+      const pupil = (sid) => dd.pupils.find((p) => p.id === sid);
+      const cards = last.levelUps.filter((l) => pupil(l.sid)).map((l) => {
+        const s = pupil(l.sid);
         const u = last.unlocks.filter((x) => x.sid === l.sid).pop();
         return `<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.character(s, l.to, { size: 240 })}
           <div class="cele-kicker">Level up!</div><div class="cele-name">${esc(nm(s)) || 'A hero'}</div>
           <div class="cele-sub">reached Level ${l.to} · ${esc(l.title)}</div>${u ? `<div class="cele-unlock">✦ New look: ${esc(u.item.name)}</div>` : ''}</div>`;
       });
-      const achCount = last.achievements.filter((x) => x.id !== 'century' && x.id !== 'first_steps').length;
-      if (achCount) {
-        const ids = Array.from(new Set(last.achievements.map((x) => x.id))).filter((id) => id !== 'century' && id !== 'first_steps');
+      const shownBadges = last.achievements.filter((x) => x.id !== 'century' && x.id !== 'first_steps' && ACH[x.id]);
+      if (shownBadges.length) {
+        const ids = Array.from(new Set(shownBadges.map((x) => x.id)));
         cards.push(`<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div><div class="cele-badges">${ids.map((id) => A.badge(ACH[id], { size: 110 })).join('')}</div>
-          <div class="cele-kicker">New badges!</div><div class="cele-name">${achCount} badge${achCount > 1 ? 's' : ''} earned</div><div class="cele-sub">${ids.map((id) => esc(ACH[id].name)).join(' · ')}</div></div>`);
+          <div class="cele-kicker">New badges!</div><div class="cele-name">${shownBadges.length} badge${shownBadges.length > 1 ? 's' : ''} earned</div><div class="cele-sub">${ids.map((id) => esc(ACH[id].name)).join(' · ')}</div></div>`);
       }
       if (!cards.length) { if (manual) toast('No recent level-ups to celebrate'); return; }
       let i = 0, timer;
-      const close = () => { clearTimeout(timer); host.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+      const close = () => { clearTimeout(timer); box.innerHTML = ''; document.removeEventListener('keydown', onKey); };
       const show = () => {
         if (i >= cards.length) return close();
-        host.innerHTML = `<div class="cele" role="dialog" aria-label="Celebration">${cards[i]}<div class="cele-foot">${i + 1} / ${cards.length} · click or press any key to continue · <button type="button" class="cele-skip">Skip all</button></div></div>`;
-        $('.cele-skip', host).addEventListener('click', (ev) => { ev.stopPropagation(); close(); });
-        $('.cele', host).addEventListener('click', () => { i++; clearTimeout(timer); show(); });
+        box.innerHTML = `<div class="cele" role="dialog" aria-label="Celebration">${cards[i]}<div class="cele-foot">${i + 1} / ${cards.length} · click or press any key to continue · <button type="button" class="cele-skip">Skip all</button></div></div>`;
+        $('.cele-skip', box).addEventListener('click', (ev) => { ev.stopPropagation(); close(); });
+        $('.cele', box).addEventListener('click', () => { i++; clearTimeout(timer); show(); });
         timer = setTimeout(() => { i++; show(); }, 4500);
       };
       const onKey = (ev) => { if (ev.key === 'Escape') close(); else { i++; clearTimeout(timer); show(); } };
@@ -1571,12 +1669,12 @@
         startup = await host.startup();
         if (startup.state === 'ready') await reloadFromHost();
         if (parseHash().name !== 'scores') render({ keepScroll: true });
-        refreshBackupInfo();
+        if (!IS_DISPLAY_WINDOW) refreshBackupInfo();
       });
     }
 
     startup = await host.startup();
-    if (startup.state === 'ready') { await reloadFromHost(); await refreshBackupInfo(); }
+    if (startup.state === 'ready') { await reloadFromHost(); if (!IS_DISPLAY_WINDOW) await refreshBackupInfo(); }
     render();
   });
   /** Sidebar: which year and class is open. */
@@ -1587,5 +1685,5 @@
       ? state.context.yearName + ' · ' + state.classInfo.name + (state.context.yearStatus === 'completed' ? ' (completed)' : '') : '';
   }
   // Exposed for debugging in the console.
-  window.CQ = { get state() { return state; }, render };
+  window.CQ = { get state() { return state; }, get display() { return dd; }, render };
 })();
