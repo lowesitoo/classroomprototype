@@ -28,13 +28,28 @@
   };
   const host = window.cq || browserHost;
 
-  function persist() {
-    host.save(state).catch((e) => toast('Could not save to this computer: ' + e.message));
+  // Routine saves send only what changed (js/persistence.js); new ledger rows and
+  // save reports are appended automatically.
+  const tracker = window.Persistence.createTracker();
+  function markSaved() { tracker.markSaved(state); }
+
+  /**
+   * Save changes. spec: { students:[…], assessments:[…], results:[assessmentId…], kv:[key…], quiet }
+   * quiet = don't make other windows reload (draft autosave).
+   */
+  function persist(spec) {
+    if (!host.savePatch) return host.save(state).catch((e) => toast('Could not save to this computer: ' + e.message));
+    const { patch, previous } = tracker.build(state, spec);
+    return host.savePatch(patch).catch((e) => {
+      tracker.rewind(previous); // re-sent next time; ledger and achievement inserts are idempotent
+      toast('Could not save to this computer: ' + e.message);
+    });
   }
   async function resetDemo() {
     if (!(await host.resetDemo())) return;
     state = D.buildSeedState();
     await host.save(state);
+    markSaved();
     location.hash = '#/dashboard';
     render();
     toast('Demo data reset');
@@ -46,6 +61,7 @@
   async function reloadFromHost() {
     state = await host.load();
     if (!state) { state = D.buildSeedState(); await host.save(state); }
+    markSaved();
   }
 
   // ---- helpers ----------------------------------------------------------------
@@ -291,7 +307,7 @@
       assessments: state.assessments.map((x) => (x.id === a.id ? Object.assign({}, x, { finalized: true, max: draft.max }) : x)),
       results: Object.assign({}, state.results, { [a.id]: results }),
     });
-    const t = E.computeTargets(shadow);
+    const t = E.computeTargets(shadow, { sids: new Set(Object.keys(results)) }); // only pupils in this grid
     const per = {};
     for (const [k, v] of t) {
       if (v.aId !== a.id) continue;
@@ -395,7 +411,7 @@
       const table = $('#entry-table');
       const rows = $$('tbody tr', table);
 
-      function store() { draft.dirty = true; state.drafts[a.id] = draft; persist(); }
+      function store() { draft.dirty = true; state.drafts[a.id] = draft; persist({ kv: ['drafts'], quiet: true }); }
 
       function paint() {
         const per = previewTargets(a, draft);
@@ -518,9 +534,10 @@
         const max = Number($('#qn-max').value);
         if (kind === 'score' && !(max > 0 && Number.isInteger(max))) { toast('Max score must be a whole number above 0'); return; }
         const id = 'q' + Date.now().toString(36);
-        state.assessments.push({ id, title: $('#qn-title').value.trim(), subject: $('#qn-subj').value, category: $('#qn-cat').value.trim() || 'Quiz',
-          kind, max: kind === 'score' ? max : undefined, date: new Date().toISOString().slice(0, 10), finalized: false, pending: true });
-        persist();
+        const created = { id, title: $('#qn-title').value.trim(), subject: $('#qn-subj').value, category: $('#qn-cat').value.trim() || 'Quiz',
+          kind, max: kind === 'score' ? max : undefined, date: new Date().toISOString().slice(0, 10), finalized: false, pending: true };
+        state.assessments.push(created);
+        persist({ assessments: [created] });
         location.hash = '#/scores?a=' + id;
       });
       const fill = $('#fill-demo');
@@ -545,17 +562,19 @@
     a = assessment(a.id); // state may have been reloaded since the screen opened
     const wasFinal = a.finalized;
     const { results, blank } = draftResults(a, draft);
+    const previousSids = Object.keys(state.results[a.id] || {});
     state.results[a.id] = results;
     a.finalized = true;
     a.pending = false;
     if (a.kind === 'score') a.max = draft.max;
-    const batch = E.reconcile(state, { label: a.title, assessmentId: a.id });
+    // Only pupils with a result in this assessment (now or before) can be affected.
+    const batch = E.reconcile(state, { label: a.title, assessmentId: a.id }, E.scopeFor(state, a.id, previousSids));
     batch.live = true;
     batch.mode = !wasFinal ? 'first' : batch.entries.length ? 'correction' : 'resave';
     batch.blank = blank;
     state.lastBatchId = batch.id;
     delete state.drafts[a.id];
-    persist();
+    persist({ assessments: [a], results: [a.id], kv: ['peak', 'lastBatchId', 'drafts'] });
     return batch;
   }
 
@@ -808,7 +827,7 @@
         cleanups.push(() => document.removeEventListener('keydown', onKey));
         $('#arch-select').addEventListener('change', (ev) => {
           student(route.arg).archetype = ev.target.value;
-          persist(); render();
+          persist({ students: [student(route.arg)] }); render();
         });
         $('.modal-close').focus();
       }
@@ -921,8 +940,8 @@
 
     mount() {
       const opt = state.display;
-      $('#dc-lb').addEventListener('click', () => { opt.leaderboard = !opt.leaderboard; persist(); render(); });
-      $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; persist(); render(); });
+      $('#dc-lb').addEventListener('click', () => { opt.leaderboard = !opt.leaderboard; persist({ kv: ['display'] }); render(); });
+      $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; persist({ kv: ['display'] }); render(); });
       $('#dc-fs').addEventListener('click', () => {
         if (document.fullscreenElement) document.exitFullscreen();
         else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('Full screen not available here — try F11'));
@@ -946,7 +965,7 @@
       state.celebrated = state.celebrated || {};
       if (last && !state.celebrated[last.id] && (last.levelUps.length || last.achievements.length)) {
         state.celebrated[last.id] = true;
-        persist();
+        persist({ kv: ['celebrated'] });
         setTimeout(() => this.celebrate(false), 400);
       }
     },

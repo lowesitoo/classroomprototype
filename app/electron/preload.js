@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('cq', {
   desktop: true,
   load: () => ipcRenderer.invoke('state:load'),
   save: (state) => ipcRenderer.invoke('state:save', state),
+  savePatch: (patch) => ipcRenderer.invoke('state:patch', patch),
   onChanged: (fn) => ipcRenderer.on('state:changed', () => fn()),
   backupInfo: () => ipcRenderer.invoke('backup:info'),
   exportBackup: () => ipcRenderer.invoke('backup:export'),
