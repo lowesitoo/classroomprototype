@@ -257,7 +257,8 @@
       if (!r) continue;
       if (a.kind === 'activity') { if (r.status === 'done') st.activities++; continue; }
       if (!SCORED.has(r.status) || r.score == null) continue;
-      st.scoredBySubject[a.subject] = (st.scoredBySubject[a.subject] || 0) + 1;
+      const fam = subjectFamily(a.subject);
+      st.scoredBySubject[fam] = (st.scoredBySubject[fam] || 0) + 1;
       if (r.score >= a.max) st.flawless = true;
       if (r.status === 'makeup_done') st.makeup = true;
     }
@@ -269,8 +270,11 @@
     return st;
   }
 
+  /** "Math 4" and "Math" are the same subject family for subject badges (grade number ignored). */
+  function subjectFamily(name) { return String(name || '').trim().replace(/s+d+$/, '').toLowerCase(); }
+
   function achievementMet(id, st, sum) {
-    const n = (subj) => st.scoredBySubject[subj] || 0;
+    const n = (subj) => st.scoredBySubject[subjectFamily(subj)] || 0;
     const anyScored = Object.keys(st.scoredBySubject).length > 0;
     switch (id) {
       case 'first_steps': return anyScored;
@@ -294,13 +298,16 @@
    * Bring the ledger in line with current results. Returns a batch record that
    * explains what changed (used by the Automatic Rewards screen).
    * meta: { at, label, assessmentId, seed }
+   * opts.newId (optional): ID generator for save reports and ledger rows. The desktop data layer
+   * passes UUIDv7 so IDs never collide across years; without it the v0.1 numbering is kept.
    * scope (optional, from scopeFor): only these pupils are recomputed. Valid when every
    * other pupil was already reconciled — then the result is identical to a full run
    * (tests/scope.test.js proves this). Omit it for seeding or after rule changes.
    */
-  function reconcile(state, meta, scope) {
+  function reconcile(state, meta, scope, opts) {
     const at = meta.at || new Date().toISOString();
-    const batchId = 'b' + (state.batches.length + 1);
+    const newId = opts && opts.newId;
+    const batchId = newId ? newId() : 'b' + (state.batches.length + 1);
     const pupils = scope ? state.students.filter((s) => scope.sids.has(s.id)) : state.students;
     const before = {};
     for (const s of pupils) before[s.id] = studentSummary(state, s.id);
@@ -326,7 +333,7 @@
       const kind = cur.n === 0 ? 'award' : t ? 'adjustment' : 'reversal';
       const src = t || cur;
       entries.push({
-        id: batchId + '-' + (entries.length + 1), key, batch: batchId, at, kind,
+        id: newId ? newId() : batchId + '-' + (entries.length + 1), key, batch: batchId, at, kind,
         sid: src.sid, aId: src.aId, xp: dx, gold: dg, label: kind === 'reversal' ? src.label + ' (reversed)' : src.label,
         detail: kind === 'award' ? t.detail
           : kind === 'adjustment' ? `Correction: ${t.detail} (was ${cur.xp} XP, ${cur.gold} gold)`
@@ -350,7 +357,7 @@
           newAch.push({ sid: s.id, id: ach.id });
           found = true;
           if (ach.xp) {
-            const e = { id: batchId + '-a' + newAch.length, key: `ach:${ach.id}:${s.id}`, batch: batchId, at, kind: 'award',
+            const e = { id: newId ? newId() : batchId + '-a' + newAch.length, key: `ach:${ach.id}:${s.id}`, batch: batchId, at, kind: 'award',
               sid: s.id, aId: null, xp: ach.xp, gold: 0, label: 'Achievement: ' + ach.name, detail: ach.desc };
             state.ledger.push(e); entries.push(e);
           }

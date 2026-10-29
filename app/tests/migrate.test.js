@@ -11,7 +11,7 @@ const { DatabaseSync } = require('node:sqlite');
 const Store = require('../db/store.js');
 const Migrate = require('../db/migrate.js');
 const E = require('../src/js/engine.js');
-const D = require('../src/js/data.js');
+const D = require('./fixtures/demo-data.js');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'v0.1.0-demo.cqbackup');
 function tmpCopy(src) {

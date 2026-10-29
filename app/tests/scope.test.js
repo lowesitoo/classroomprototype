@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const E = require('../src/js/engine.js');
-const D = require('../src/js/data.js');
+const D = require('./fixtures/demo-data.js');
 const { run } = require('./fixtures/scenario.js');
 const baseline = require('./fixtures/baseline-scenario.json');
 const { buildSchool } = require('../bench/synthetic.js');

@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const E = require('../src/js/engine.js');
-const D = require('../src/js/data.js');
+const D = require('./fixtures/demo-data.js');
 const P = require('../src/js/persistence.js');
 const Store = require('../db/store.js');
 

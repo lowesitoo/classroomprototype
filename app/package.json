@@ -12,7 +12,6 @@
     "test:journeys": "node --test --test-concurrency=1 tests/journeys/",
     "test:all": "npm test && npm run build:dir && npm run test:journeys",
     "bench": "node bench/run.js",
-    "sync-demo": "node scripts/sync-demo.js",
     "build:dir": "electron-builder --win --dir",
     "dist": "electron-builder --win"
   },

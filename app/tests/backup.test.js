@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { createDataManager } = require('../electron/backup.js');
 const E = require('../src/js/engine.js');
-const D = require('../src/js/data.js');
+const D = require('./fixtures/demo-data.js');
 
 function fresh(opts) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-bak-'));
