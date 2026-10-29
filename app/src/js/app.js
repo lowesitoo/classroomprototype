@@ -553,7 +553,9 @@
       });
 
       paint();
-      if (!a.finalized) setTimeout(() => focusRow(0), 50);
+      // Focus the first pupil now. (A delayed focus could fire after the teacher had already
+      // moved down the grid and pull focus back to row 1 — the intermittent journey failure.)
+      if (!a.finalized && !table.contains(document.activeElement)) focusRow(0);
     },
   };
 

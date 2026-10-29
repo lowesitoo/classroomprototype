@@ -24,7 +24,7 @@ async function openGrid(page, aId) {
 const focusRow = (page, sid) => page.eval(`(() => { const el = document.querySelector('tr[data-sid="${sid}"] .score-in'); el.focus(); el.select(); return true; })()`);
 async function expectFocus(page, sid, what) {
   try { await H.waitFor(async () => (await focused(page)) === sid, what); } catch (e) {
-    const ctx = await page.eval(`({ focus: document.activeElement && (document.activeElement.closest('tr') || {}).dataset, tag: document.activeElement && document.activeElement.tagName, rows: Object.fromEntries([...document.querySelectorAll('tr[data-sid]')].slice(0, 5).map((r) => [r.dataset.sid, (r.querySelector('.score-in') || {}).value])), hasFocus: document.hasFocus() })`).catch(() => ({}));
+    const ctx = await page.eval(`({ active: document.activeElement && document.activeElement.outerHTML.slice(0, 160), activeRow: document.activeElement && document.activeElement.closest('tr') && document.activeElement.closest('tr').getAttribute('data-sid'), statuses: Object.fromEntries([...document.querySelectorAll('tr[data-sid]')].slice(0, 5).map((r) => [r.dataset.sid, r.querySelector('.status-in').value])), tag: document.activeElement && document.activeElement.tagName, rows: Object.fromEntries([...document.querySelectorAll('tr[data-sid]')].slice(0, 5).map((r) => [r.dataset.sid, (r.querySelector('.score-in') || {}).value])), hasFocus: document.hasFocus() })`).catch(() => ({}));
     throw new Error(e.message + ' — ' + JSON.stringify(ctx));
   }
 }
