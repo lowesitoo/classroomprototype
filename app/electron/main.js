@@ -32,6 +32,8 @@ const API_METHODS = {
   setArchived: {}, addPupils: {}, enrollPupil: {}, movePupil: {}, leaveClass: {}, archivePupil: {},
   // M3: assessment details and the projector read model
   updateAssessment: {}, getDisplayData: { read: true },
+  // M4: year lifecycle, new-year wizard, history
+  getYearSummary: { read: true }, completeYear: {}, reopenYear: {}, startYear: {}, getHistory: { read: true },
 };
 // The projector window may only read its own payload and change display settings (no scores, no other data).
 const DISPLAY_METHODS = new Set(['getDisplayData', 'saveDisplaySettings']);

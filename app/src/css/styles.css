@@ -579,3 +579,17 @@ a.chip-btn { text-decoration: none; display: inline-block; }
 .table.compact td { padding: 4px 8px; font-size: 14px; }
 /* details.mini grows to the full row in flex rows; in the column-flex view it must keep its own height */
 .view > details.mini[open] { flex-basis: auto; }
+/* M4: year lifecycle, wizard, history */
+.year-totals { list-style: none; padding: 0; margin: 12px 0 16px; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.year-totals li { background: rgba(123,79,214,.07); border-radius: 10px; padding: 6px 12px; }
+.stack { display: grid; gap: 12px; max-width: 520px; margin-top: 12px; }
+label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+.wiz-steps { list-style: none; padding: 0; margin: 0 0 18px; display: flex; flex-wrap: wrap; gap: 6px; }
+.wiz-steps li { padding: 6px 12px; border-radius: 99px; background: rgba(0,0,0,.05); font-size: 13px; font-weight: 700; color: var(--muted, #6b6577); }
+.wiz-steps li.on { background: var(--violet, #6b4fd8); color: #fff; }
+.wiz-steps li.done { background: rgba(123,79,214,.15); color: var(--violet, #6b4fd8); }
+.wiz-nav { margin-top: 18px; }
+.wiz-grades, .wiz-carry { display: grid; gap: 12px; margin-top: 12px; }
+.wiz-class { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 8px; }
+.wiz-pupils { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px 12px; margin-top: 8px; }
+.history-table td.nowrap { white-space: nowrap; }

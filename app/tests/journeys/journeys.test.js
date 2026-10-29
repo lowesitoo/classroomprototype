@@ -129,6 +129,116 @@ test('fresh install: empty workspace, setup, keyboard score entry, no duplicate 
   assert.deepEqual(page.errors(), []);
 });
 
+const wizNext = (page) => page.eval(`document.querySelector('#wiz-next').click(), 1`);
+const setVal = (page, sel, v) => page.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ${JSON.stringify(v)};
+  el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
+/** New-year wizard with no grades and no pupils. */
+async function wizardEmptyYear(page, name) {
+  await route(page, '#/newyear', `!!document.querySelector('#wz-name')`);
+  await setVal(page, '#wz-name', name);
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('input[name="wz-struct"]')`), 'structure step');
+  await page.eval(`document.querySelector('input[name="wz-struct"][value="empty"]').click(), 1`);
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('input[name="wz-pupils"]')`), 'pupils step');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`document.querySelector('#wiz-next').textContent.startsWith('Create')`), 'review step');
+  await wizNext(page);
+}
+
+test('M4: complete (typed name, drafts), read-only grid, wizard cancel and carry-over, fresh start, reopen, history', { skip, timeout: 180000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes']);
+  const year1 = await page.eval('CQ.state.context.yearName');
+  const year1Id = await page.eval('CQ.state.context.yearId');
+  const ana = await page.eval(`CQ.state.students.find((p) => p.firstName === 'Ana').id`);
+  const quiz = await createQuiz(page, 'Quiz Y1');
+  await focusRow(page, ana); await page.type('17');
+  await saveGrid(page);
+  const y1Ledger = await page.eval('CQ.state.ledger.length');
+  await createQuiz(page, 'Unfinished');
+
+  // Complete: the button stays disabled until the exact name is typed and the draft is dealt with.
+  await route(page, '#/manage', `!!document.querySelector('#year-lifecycle')`);
+  await page.eval(`document.querySelector('#year-lifecycle').click(), 1`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#year-complete')`), 'complete screen');
+  assert.match(await page.eval(`document.querySelector('#view').innerText`), /Unfinished/, 'drafts are listed');
+  await setVal(page, '#yc-name', year1.replace('–', '-'));
+  assert.equal(await page.eval(`document.querySelector('#yc-go').disabled`), true, 'near-miss name');
+  await setVal(page, '#yc-name', year1);
+  assert.equal(await page.eval(`document.querySelector('#yc-go').disabled`), true, 'draft not yet discarded');
+  await page.eval(`document.querySelector('#yc-discard').click(), 1`);
+  assert.equal(await page.eval(`document.querySelector('#yc-go').disabled`), false);
+  await page.eval(`document.querySelector('#year-complete').requestSubmit(), 1`);
+  await H.waitFor(() => page.eval(`CQ.state.context.yearStatus === 'completed' && location.hash.startsWith('#/manage')`), 'completed');
+  assert.equal(await page.eval(`CQ.state.assessments.some((a) => a.title === 'Unfinished')`), false, 'draft discarded');
+  assert.equal(await page.eval('CQ.state.ledger.length'), y1Ledger, 'rewards kept');
+  assert.match(await page.eval(`document.querySelector('#context-bar').innerText`), /read-only/i);
+
+  // Score entry is read-only.
+  await route(page, `#/scores?a=${quiz}`, `!!document.querySelector('#entry-table')`);
+  assert.equal(await page.eval(`document.querySelector('#save-btn').disabled && [...document.querySelectorAll('#entry-table .score-in')].every((i) => i.disabled)`), true);
+  assert.equal(await page.eval(`!document.querySelector('#quick-new') && !document.querySelector('#as-tools')`), true);
+  assert.match(await page.eval(`document.querySelector('#view').innerText`), /completed and read-only/);
+
+  // Wizard: cancel writes nothing.
+  const years = await page.eval('window.cq.call("getContext", {}).then((c) => c.length)');
+  await route(page, '#/newyear', `!!document.querySelector('#wz-name')`);
+  await setVal(page, '#wz-name', 'AY 2098–2099');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('input[name="wz-struct"]')`), 'structure step');
+  await page.eval(`document.querySelector('#wiz-cancel').click(), 1`);
+  await H.waitFor(() => page.eval(`location.hash.startsWith('#/manage')`), 'cancelled');
+  assert.equal(await page.eval('window.cq.call("getContext", {}).then((c) => c.length)'), years, 'cancel changed nothing');
+
+  // Wizard: copy the structure as Grade 5, carry Ana and Ben (Carla leaves).
+  await route(page, '#/newyear', `!!document.querySelector('#wz-name')`);
+  const [y1a, y1b] = year1.match(/\d{4}/g).map(Number);
+  assert.equal(await page.eval(`document.querySelector('#wz-name').value`), year1.replace(/\d{4}(\D+)\d{4}/, (_, sep) => (y1a + 1) + sep + (y1b + 1)), 'next year name suggested');
+  await setVal(page, '#wz-name', 'AY 2099–2100');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#wz-next-grade')`), 'copy structure');
+  await page.eval(`document.querySelector('#wz-next-grade').click(), 1`);
+  await H.waitFor(() => page.eval(`document.querySelector('input[data-g="0"][data-f="name"]').value === 'Grade 5'`), 'next grade suggested');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`document.querySelectorAll('input[data-pupil]').length === 3`), 'pupils to carry over');
+  const carla = await page.eval(`[...document.querySelectorAll('input[data-pupil]')].find((i) => i.parentElement.textContent.includes('Carla')).dataset.pupil`);
+  await page.eval(`document.querySelector('input[data-pupil="${carla}"]').click(), 1`);
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`document.querySelector('#wiz-next').textContent.startsWith('Create')`), 'review');
+  const review = await page.eval(`document.querySelector('#view').innerText`);
+  assert.match(review, /2 pupils carried over/);
+  assert.match(review, /Nothing else is copied/);
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`CQ.state.context.yearName === 'AY 2099–2100' && location.hash.startsWith('#/dashboard')`), 'new year open');
+  assert.deepEqual(await page.eval(`CQ.state.students.map((s) => s.firstName).sort()`), ['Ana', 'Ben']);
+  assert.equal(await page.eval('CQ.state.context.gradeName'), 'Grade 5');
+  assert.deepEqual(await page.eval('CQ.state.context.subjects.map((s) => s.name)'), ['Math 5', 'English 5']);
+  assert.deepEqual(await page.eval(`CQ.state.students.map((s) => { const x = Engine.studentSummary(CQ.state, s.id); return [x.level, x.xp, x.gold]; })`), [[1, 0, 0], [1, 0, 0]]);
+  assert.equal(await page.eval('CQ.state.ledger.length + CQ.state.assessments.length + Object.keys(CQ.state.achievements).length'), 0);
+
+  // Reopen year 1 with a reason.
+  await route(page, `#/year?id=${encodeURIComponent(year1Id)}`, `!!document.querySelector('#year-reopen')`);
+  assert.match(await page.eval(`document.querySelector('#view').innerText`), /only/);
+  await setVal(page, '#yr-reason', 'Late make-up quiz');
+  await page.eval(`document.querySelector('#year-reopen').requestSubmit(), 1`);
+  await H.waitFor(() => page.eval(`location.hash.startsWith('#/manage') && !document.querySelector('.notice.warn strong') || !/read-only/.test(document.querySelector('#view').innerText)`), 'reopened');
+  const ctx = await page.eval('window.cq.call("getContext", {})');
+  assert.equal(ctx.find((y) => y.id === year1Id).status, 'active');
+
+  // History shows it all.
+  await route(page, '#/data', `!!document.querySelector('#open-history')`);
+  await page.eval(`document.querySelector('#open-history').click(), 1`);
+  await H.waitFor(() => page.eval(`document.querySelectorAll('.history-table tr[data-action]').length > 3`), 'history');
+  const actions = await page.eval(`[...document.querySelectorAll('.history-table tr[data-action]')].map((r) => r.dataset.action)`);
+  for (const a of ['year_completed', 'year_reopened', 'pupils_carried_over', 'year_created', 'scores_saved', 'drafts_discarded']) assert.ok(actions.includes(a), a);
+  assert.match(await page.eval(`document.querySelector('.history-table').innerText`), /Late make-up quiz/);
+  assert.deepEqual(page.errors(), []);
+});
+
 /** Fill and submit the first form matching selector on the Classes & Pupils screen. */
 async function submitForm(page, selector, values) {
   await page.eval(`(() => { const f = document.querySelector(${JSON.stringify(selector)});
@@ -181,8 +291,7 @@ test('M2: sections, class move, duplicate check, second year and switching throu
   await H.waitFor(() => page.eval(`CQ.state.students.filter((p) => p.firstName === 'Ben').length === 1 && CQ.state.students.some((p) => p.firstName === 'Dan')`), 'added to Galileo');
 
   // Second academic year with the same names: independent.
-  await route(page, '#/manage', `!!document.querySelector('form[data-act="new-year"]')`);
-  await submitForm(page, 'form[data-act="new-year"]', { name: 'AY 2099–2100' });
+  await wizardEmptyYear(page, 'AY 2099–2100');
   await H.waitFor(() => page.eval(`location.hash.includes('year=') && !!document.querySelector('form[data-act="new-grade"]') && !document.querySelector('.class-row')`), 'new year screen');
   await submitForm(page, 'form[data-act="new-grade"]', { name: 'Grade 4' });
   await H.waitFor(() => page.eval(`!!document.querySelector('form[data-act="new-subject"]')`), 'grade added');
