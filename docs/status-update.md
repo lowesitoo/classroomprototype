@@ -1,5 +1,7 @@
 # Classroom Quest: project status (end of Phase A)
 
+> **Historical.** This describes the end of Phase A (0.1.1). For the current state see `docs/release-0.2.0.md`.
+
 **Date:** 30 October 2026
 **Version:** desktop app 0.1.1 (built, not yet installed or released)
 **Repository state:** local git repo, branch `main`, 4 commits. The original delivery is tagged `v0.1.0-baseline`. No remote has been set up.

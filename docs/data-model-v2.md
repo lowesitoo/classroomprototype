@@ -1,6 +1,8 @@
 # Data model v2: technical direction (not implemented)
 
-**Status:** this is the plan from Phase A. The database format is still **v1**. Nothing here is built yet; v2 is planned for Phase B.
+**Status: superseded.** Format 2 was implemented in Phase B (0.2.0); see `app/db/schema-v2.sql` and `phase-b-plan-final.md`. Kept for history.
+
+**Original status:** this is the plan from Phase A. The database format is still **v1**. Nothing here is built yet; v2 is planned for Phase B.
 
 ## 1. Today's database (format v1)
 

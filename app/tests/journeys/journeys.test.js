@@ -11,6 +11,7 @@ test.afterEach(() => H.closeAll()); // never leave Electron running, even when a
 const skip = !H.ELECTRON && 'Electron runtime not installed';
 const REPO = path.resolve(H.APP_DIR, '..');
 const FIXTURE = path.join(H.APP_DIR, 'tests', 'fixtures', 'v0.1.0-demo.cqbackup');
+const PACKAGED = path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe');
 
 const snapshotJs = `(() => { const s = CQ.state; return {
   ledger: s.ledger.length, reports: s.batches.length,
@@ -718,6 +719,89 @@ test('browser demo: unchanged, all screens render, demo save works (no Electron 
     assert.deepEqual(page.errors().filter((e) => !/fonts\.(googleapis|gstatic)\.com/.test(e.text)), []);
     await h.close();
   } finally { server.kill(); }
+});
+
+test('M7: the packaged app — full teacher workflow, projector lock-down, offline, path checks, restart persistence', { skip: skip || (!fs.existsSync(PACKAGED) && 'no unpacked build (run npm run build:dir)'), timeout: 240000 }, async () => {
+  const dir = H.tempDir('cq-packaged-');
+  let app = await H.launchApp(dir, { packagedExe: PACKAGED });
+  let page = await app.page();
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes']);
+  assert.match(await page.eval('location.href'), /app\.asar/);
+  const year1 = await page.eval('CQ.state.context.yearName');
+  const year1Id = await page.eval('CQ.state.context.yearId');
+
+  // Score entry with the keyboard; a re-save grants nothing.
+  const quiz = await createQuiz(page, 'Packaged Quiz');
+  const ana = await page.eval(`CQ.state.students.find((p) => p.firstName === 'Ana').id`);
+  // Pupils appear in the order they were entered (Ana first), so Enter moves to Ben.
+  assert.equal(await rowSid(page, 0), ana);
+  await focusRow(page, ana); await page.type('18'); await page.key('Enter');
+  await page.key('a');
+  await saveGrid(page);
+  const ledger = await page.eval('CQ.state.ledger.length');
+  assert.ok(ledger > 0);
+  await route(page, `#/scores?a=${quiz}`, `!!document.querySelector('#save-btn')`);
+  await page.eval(`document.querySelector('#save-btn').click(), 1`);
+  await H.waitFor(() => page.eval(`location.hash.startsWith('#/rewards/')`), 'resaved');
+  assert.equal(await page.eval('CQ.state.ledger.length'), ledger, 'no duplicate rewards');
+
+  // CSV pasted into the section.
+  await route(page, '#/manage', `!!document.querySelector('[data-csv-root]')`);
+  await page.eval(`(() => { const d = document.querySelector('[data-csv-root]'); d.open = true; const t = d.querySelector('textarea');
+    t.value = 'first_name,last_name\\nDan,Lim\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); d.querySelector('[data-csv="preview"]').click(); return 1; })()`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-csv="import"]:not([disabled])')`), 'csv preview');
+  await page.eval(`document.querySelector('[data-csv="import"]').click(), 1`);
+  await H.waitFor(() => page.eval('CQ.state.students.length === 4'), 'csv imported');
+
+  // Projector: its own payload; everything else refused.
+  await route(page, '#/dashboard', `!!document.querySelector('a[href="#/display"]')`);
+  await page.eval(`document.querySelector('a[href="#/display"]').click(), 1`);
+  const disp = await app.page('window=display');
+  await H.waitFor(() => disp.eval(`!!document.querySelector('.display') && !!CQ.display`), 'projector');
+  assert.equal(await disp.eval('CQ.state'), null);
+  assert.doesNotMatch(await disp.eval('JSON.stringify(CQ.display)'), /"(score|max|results|detail|ledger)"/);
+  assert.match(await disp.eval(`window.cq.call('getClassView', {}).then(() => 'allowed', (e) => e.message)`), /not available in the classroom display/);
+  await disp.eval(`document.querySelector('.dc-exit').click(), 1`);
+
+  // File paths from the screens can't escape the backups folder; unknown requests are refused.
+  assert.match(JSON.stringify(await page.eval(`window.cq.restoreLocal('..\\\\..\\\\classroom-quest.db')`)), /Backup not found/);
+  assert.match(await page.eval(`window.cq.call('backupTo', { dest: 'C:\\\\x.db' }).then(() => 'allowed', (e) => e.message)`), /Unknown request/);
+  assert.match(await page.eval(`window.cq.call('constructor', {}).then(() => 'allowed', (e) => e.message)`), /Unknown request/);
+
+  // Year lifecycle in the packaged app: wizard (carry-over), then complete year 1.
+  await route(page, '#/newyear', `!!document.querySelector('#wz-name')`);
+  await setVal(page, '#wz-name', 'AY 2099–2100');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#wz-next-grade')`), 'structure');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`document.querySelectorAll('input[data-pupil]').length === 4`), 'carry-over list');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`document.querySelector('#wiz-next').textContent.startsWith('Create')`), 'review');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`CQ.state.context.yearName === 'AY 2099–2100' && CQ.state.students.length === 4 && location.hash.startsWith('#/dashboard')`), 'year 2');
+  await route(page, `#/year?id=${encodeURIComponent(year1Id)}`, `!!document.querySelector('#year-complete')`);
+  await setVal(page, '#yc-name', year1);
+  await page.eval(`document.querySelector('#year-complete').requestSubmit(), 1`);
+  await H.waitFor(async () => (await page.eval(`window.cq.call('getContext', {})`)).find((y) => y.id === year1Id).status === 'completed', 'year 1 completed');
+
+  assert.deepEqual(page.errors(), []);
+  // Offline: requests to anywhere but the app's own files are refused (page CSP connect-src 'none', plus a main-process block).
+  assert.equal(await page.eval(`fetch('https://example.com/').then(() => 'reached', () => 'blocked')`), 'blocked');
+  assert.equal(await page.eval(`fetch('http://127.0.0.1:1/').then(() => 'reached', () => 'blocked')`), 'blocked');
+  assert.equal(await page.eval(`[...document.querySelectorAll('script[src], link[href]')].every((e) => (e.src || e.href).startsWith('file:'))`), true, 'all assets are packaged');
+
+  // Restart: everything persisted.
+  await app.close();
+  app = await H.launchApp(dir, { packagedExe: PACKAGED });
+  page = await app.page();
+  await ready(page);
+  const ctx = await page.eval(`window.cq.call('getContext', {})`);
+  assert.deepEqual(ctx.map((y) => [y.name, y.status]), [[year1, 'completed'], ['AY 2099–2100', 'active']]);
+  const sum = await page.eval(`window.cq.call('getYearSummary', { yearId: '${year1Id}' })`);
+  assert.equal(sum.counts.pupils, 4);
+  assert.ok(sum.counts.xp > 0);
+  assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => /^auto-.*\.cqbackup$/.test(f)), 'a daily backup was made');
+  await app.close();
 });
 
 test('packaged app (dist/win-unpacked) starts with an empty workspace and bundled assets', { skip: skip || (!fs.existsSync(path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe')) && 'no unpacked build (run npm run build:dir)'), timeout: 60000 }, async () => {

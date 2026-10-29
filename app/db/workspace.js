@@ -185,7 +185,7 @@ function createWorkspace(db, file) {
 
   // ---- the engine's view of one academic year ----------------------------------------------
   function engineState(yearId) {
-    const pupils = q(`SELECT p.* FROM pupils p JOIN enrollments e ON e.pupil_id = p.id WHERE e.year_id = ? ORDER BY e.created_at, p.id`).all(yearId);
+    const pupils = q(`SELECT p.* FROM pupils p JOIN enrollments e ON e.pupil_id = p.id WHERE e.year_id = ? ORDER BY e.created_at, e.rowid`).all(yearId);
     const assessments = q(`SELECT a.*, s.name AS subject_name FROM assessments a JOIN subjects s ON s.id = a.subject_id
       JOIN classes c ON c.id = s.class_id JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ?`).all(yearId);
     const results = {};

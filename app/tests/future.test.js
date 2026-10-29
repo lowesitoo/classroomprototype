@@ -1,6 +1,0 @@
-// Acceptance criteria from docs/phase-b-plan-final.md that later milestones must turn into real tests.
-// Recorded as pending (todo) so they appear in every run until implemented.
-const test = require('node:test');
-
-// M7 — release
-test.todo('M7: restore on a second Windows profile; migration rehearsal on copies of real 0.1.x data folders');

@@ -1,6 +1,8 @@
 # Phase B implementation plan: final
 
-**Status:** final plan, **all decisions approved (D1–D11)**, ready for a separate implementation phase. **Nothing in it is implemented.** No application code, schema file, package, dependency, database or browser-demo file was changed to write it.
+**Status: implemented in 0.2.0** (milestones M1–M7; see `docs/release-0.2.0.md`). Level 100 and the other deferred items remain out of scope.
+
+**Original status:** final plan, **all decisions approved (D1–D11)**, ready for a separate implementation phase. **Nothing in it was implemented at the time.** No application code, schema file, package, dependency, database or browser-demo file was changed to write it.
 **Based on:** Revision 4 (`docs/phase-b-plan-r4.md`), which is kept unchanged. The earlier revision 3 (`docs/phase-b-plan.md`) is also kept. The changes from revision 4 are listed in §12.
 **Repository baseline:** `main` @ `e917683` (v0.1.1, schema format 1).
 
