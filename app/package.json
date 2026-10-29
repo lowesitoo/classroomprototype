@@ -1,0 +1,55 @@
+{
+  "name": "classroom-quest",
+  "productName": "Classroom Quest",
+  "version": "0.1.0",
+  "description": "Teacher-operated RPG-style classroom progress tracker (Phase 1 desktop build)",
+  "main": "electron/main.js",
+  "private": true,
+  "author": "Classroom Quest team",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/",
+    "dist": "electron-builder --win"
+  },
+  "build": {
+    "appId": "app.classroomquest.desktop",
+    "productName": "Classroom Quest",
+    "files": [
+      "electron/**",
+      "db/**",
+      "src/**",
+      "node_modules/@fontsource/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Classroom Quest",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "devDependencies": {
+    "electron": "45.1.0",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "@fontsource/fredoka": "5.3.0",
+    "@fontsource/nunito": "5.3.0"
+  }
+}

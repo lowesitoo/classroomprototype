@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'">
+  <title>Classroom Quest</title>
+  <!-- Fonts are bundled (OFL-licensed, via @fontsource) so the app works offline. -->
+  <link rel="stylesheet" href="../node_modules/@fontsource/fredoka/500.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/fredoka/600.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/fredoka/700.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/nunito/400.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/nunito/600.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/nunito/700.css">
+  <link rel="stylesheet" href="../node_modules/@fontsource/nunito/800.css">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#/dashboard">
+      <span class="brand-art" id="brand-art"></span>
+      <span><strong>Classroom Quest</strong><small>Phase 1 · demo class</small></span>
+    </a>
+    <nav class="nav" id="nav-icons" aria-label="Screens">
+      <a href="#/dashboard" data-route="dashboard"><span data-ic="home"></span>Teacher Dashboard</a>
+      <a href="#/scores" data-route="scores"><span data-ic="quill"></span>Quick Score Entry</a>
+      <a href="#/rewards" data-route="rewards"><span data-ic="gem"></span>Automatic Rewards</a>
+      <a href="#/heroes" data-route="heroes"><span data-ic="shield"></span>Character Progression</a>
+      <a href="#/display" data-route="display"><span data-ic="screen"></span>Classroom Display</a>
+      <a href="#/data" data-route="data"><span data-ic="scroll"></span>Data &amp; Backup</a>
+    </nav>
+    <div class="sidebar-foot" id="backup-status"></div>
+  </aside>
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <script src="js/engine.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

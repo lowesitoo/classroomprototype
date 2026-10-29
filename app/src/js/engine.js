@@ -1,0 +1,349 @@
+/*
+ * Reward engine — pure functions, no DOM.
+ * Loaded in the browser as window.Engine, and in Node (tests) via require().
+ *
+ * Core idea: rewards are never "granted" directly. computeTargets() derives what
+ * every finalized result SHOULD be worth; reconcile() compares that with what the
+ * ledger already holds (per idempotency key) and posts only the difference.
+ * Re-saving therefore posts nothing, and editing a score posts an adjustment.
+ */
+(function (root) {
+  'use strict';
+
+  // ---- Prototype defaults (provisional — see README) -----------------------
+  const RULES = {
+    baseMin: 10,              // Base XP = 10 + round(40 × score%)
+    baseRange: 40,
+    improveThreshold: 0.10,   // +10 percentage points vs most recent comparable
+    improveXp: 5,
+    improveGold: 1,
+    personalBestXp: 5,
+    activityXp: 5,            // completion activities (homework, reading log…)
+    activityGold: 0,
+    coinBands: [[0.95, 5], [0.85, 4], [0.70, 3], [0.50, 2], [0, 1]],
+  };
+
+  const LEVELS = [
+    { level: 1, xp: 0, title: 'Rookie' },
+    { level: 2, xp: 100, title: 'Learner' },
+    { level: 3, xp: 250, title: 'Adventurer' },
+    { level: 4, xp: 450, title: 'Pathfinder' },
+    { level: 5, xp: 700, title: 'Apprentice Hero' },
+    { level: 6, xp: 1000, title: 'Guardian' },
+    { level: 7, xp: 1400, title: 'Champion' },
+    { level: 8, xp: 1900, title: 'Elite Hero' },
+    { level: 9, xp: 2500, title: 'Master Hero' },
+    { level: 10, xp: 3200, title: 'Legendary Hero' },
+  ];
+
+  // Cosmetic unlock gained on reaching each level (rendered by art.js).
+  const UNLOCKS = {
+    2: { id: 'scarf', name: 'Starter Scarf' },
+    3: { id: 'cape', name: 'Adventurer Cape' },
+    4: { id: 'trim', name: 'Gold-Trim Outfit' },
+    5: { id: 'armor', name: 'Hero Armor & Upgraded Gear', major: true },
+    6: { id: 'pauldrons', name: 'Guardian Shoulder Guards' },
+    7: { id: 'aura', name: 'Champion Aura', major: true },
+    8: { id: 'companion', name: 'Companion Pet' },
+    9: { id: 'sparkles', name: 'Starlight Sparkles' },
+    10: { id: 'legend', name: 'Legendary Crown & Wings', major: true },
+  };
+
+  // Major visual evolution stages (a small reusable set keeps art production manageable).
+  const STAGES = [
+    { minLevel: 1, name: 'Rookie' },
+    { minLevel: 3, name: 'Adventurer' },
+    { minLevel: 5, name: 'Apprentice Hero' },
+    { minLevel: 7, name: 'Champion' },
+    { minLevel: 10, name: 'Legendary Hero' },
+  ];
+
+  const SCORE_STATUSES = [
+    { id: 'present', label: 'Present', key: 'p' },
+    { id: 'absent', label: 'Absent', key: 'a' },
+    { id: 'excused', label: 'Excused', key: 'e' },
+    { id: 'makeup_pending', label: 'Make-up pending', key: 'm' },
+    { id: 'makeup_done', label: 'Make-up done', key: 'd' },
+    { id: 'not_assessed', label: 'Not assessed', key: 'n' },
+  ];
+  const ACTIVITY_STATUSES = [
+    { id: 'done', label: 'Completed' },
+    { id: 'not_done', label: 'Not yet' },
+    { id: 'excused', label: 'Excused' },
+  ];
+  // Only these statuses earn rewards or count in improvement comparisons.
+  const SCORED = new Set(['present', 'makeup_done']);
+
+  // xp > 0 achievements pay once; badge-only ones avoid double rewards for the same event.
+  const ACHIEVEMENTS = [
+    { id: 'first_steps', name: 'First Steps', desc: 'Finalize a first assessment result', xp: 10, glyph: '1', color: '#3fa7ff' },
+    { id: 'getting_stronger', name: 'Getting Stronger', desc: 'Improve by 10+ points on a comparable assessment', xp: 0, note: 'Badge only — the improvement bonus already pays XP', glyph: '↑', color: '#2fbf71' },
+    { id: 'personal_best', name: 'Personal Best', desc: 'Set a new personal best in a comparable category', xp: 0, note: 'Badge only — the personal-best bonus already pays XP', glyph: '★', color: '#f5a524' },
+    { id: 'flawless', name: 'Flawless Quest', desc: 'Earn full marks on an assessment', xp: 0, glyph: '✦', color: '#e8459a' },
+    { id: 'math_explorer', name: 'Math Explorer', desc: 'Complete 5 Mathematics assessments', xp: 10, glyph: '÷', color: '#7b5cff' },
+    { id: 'wordsmith', name: 'Wordsmith', desc: 'Complete 5 English assessments', xp: 10, glyph: 'Aa', color: '#ff7a45' },
+    { id: 'science_seeker', name: 'Science Seeker', desc: 'Complete 5 Science assessments', xp: 10, glyph: '⚗', color: '#13b5b1' },
+    { id: 'prepared', name: 'Prepared Adventurer', desc: 'Complete 5 assigned homework activities', xp: 10, glyph: '✓', color: '#8bc34a' },
+    { id: 'persistent', name: 'Persistent Hero', desc: 'Complete a make-up assessment', xp: 0, glyph: '⟳', color: '#c77dff' },
+    { id: 'century', name: 'Century Club', desc: 'Earn 100 XP in total', xp: 0, glyph: '100', color: '#d4a017' },
+    { id: 'level5', name: 'Level 5 Hero', desc: 'Reach Level 5', xp: 0, glyph: 'V', color: '#ff5d5d' },
+    { id: 'legendary', name: 'Legendary Hero', desc: 'Reach Level 10', xp: 0, glyph: '♛', color: '#ffb300' },
+  ];
+
+  // ---- Small calculators ----------------------------------------------------
+  function pct(score, max) {
+    if (!(max > 0)) return 0;
+    return Math.min(1, Math.max(0, score / max));
+  }
+  function baseXp(p) { return RULES.baseMin + Math.round(RULES.baseRange * p); }
+  function coinsFor(p) {
+    for (const [min, coins] of RULES.coinBands) if (p >= min - 1e-9) return coins;
+    return 0;
+  }
+  function fmtPct(p) { return Math.round(p * 100) + '%'; }
+
+  function levelInfo(xp) {
+    let cur = LEVELS[0];
+    for (const l of LEVELS) if (xp >= l.xp) cur = l;
+    const next = LEVELS.find((l) => l.level === cur.level + 1) || null;
+    const progress = next ? (xp - cur.xp) / (next.xp - cur.xp) : 1;
+    return { level: cur.level, title: cur.title, floor: cur.xp, next: next ? next.xp : null, toNext: next ? next.xp - xp : 0, progress };
+  }
+  function stageFor(level) {
+    let idx = 0;
+    STAGES.forEach((s, i) => { if (level >= s.minLevel) idx = i; });
+    return idx;
+  }
+
+  /** Validate a raw score cell. Blank is allowed (not entered yet). */
+  function validateScore(raw, max) {
+    const s = String(raw == null ? '' : raw).trim();
+    if (s === '') return { ok: true, value: null };
+    if (!/^\d+(\.\d+)?$/.test(s)) return { ok: false, error: 'Enter a number' };
+    const v = Number(s);
+    if (v < 0) return { ok: false, error: 'Below 0' };
+    if (v > max) return { ok: false, error: 'Above max (' + max + ')' };
+    return { ok: true, value: v };
+  }
+
+  function byDate(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1; }
+
+  // ---- Target computation -----------------------------------------------------
+  /**
+   * Returns Map<key, target> for every reward that finalized results deserve.
+   * Keys are stable per (assessment, student, component) — the idempotency key.
+   */
+  function computeTargets(state) {
+    const targets = new Map();
+    const hist = {}; // `${sid}|${subject}|${category}` -> [{pct,title}]
+    const finalized = state.assessments.filter((a) => a.finalized).sort(byDate);
+
+    for (const a of finalized) {
+      const res = state.results[a.id] || {};
+      for (const s of state.students) {
+        const r = res[s.id];
+        if (!r) continue;
+        const base = { sid: s.id, aId: a.id };
+
+        if (a.kind === 'activity') {
+          if (r.status === 'done') {
+            targets.set(`res:${a.id}:${s.id}:activity`, Object.assign({}, base, {
+              xp: RULES.activityXp, gold: RULES.activityGold, label: 'Activity completed',
+              detail: `${a.title}: completed (+${RULES.activityXp} XP)`,
+            }));
+          }
+          continue;
+        }
+        if (!SCORED.has(r.status) || r.score == null) continue;
+
+        const p = pct(r.score, a.max);
+        const bx = baseXp(p);
+        const g = coinsFor(p);
+        targets.set(`res:${a.id}:${s.id}:base`, Object.assign({}, base, {
+          xp: bx, gold: g, label: r.status === 'makeup_done' ? 'Make-up assessment reward' : 'Assessment reward',
+          detail: `${r.score}/${a.max} → 10 + round(40 × ${fmtPct(p)}) = ${bx} XP, ${g} gold`, pct: p,
+        }));
+
+        const hk = `${s.id}|${a.subject}|${a.category}`;
+        const prior = hist[hk] || [];
+        if (prior.length) {
+          const prev = prior[prior.length - 1];
+          if (p - prev.pct >= RULES.improveThreshold - 1e-9) {
+            targets.set(`res:${a.id}:${s.id}:improve`, Object.assign({}, base, {
+              xp: RULES.improveXp, gold: RULES.improveGold, label: 'Improvement bonus',
+              detail: `${fmtPct(prev.pct)} → ${fmtPct(p)} vs ${prev.title}`,
+            }));
+          }
+          const best = Math.max.apply(null, prior.map((x) => x.pct));
+          if (p > best + 1e-9) {
+            targets.set(`res:${a.id}:${s.id}:pb`, Object.assign({}, base, {
+              xp: RULES.personalBestXp, gold: 0, label: 'Personal best',
+              detail: `New best in ${a.subject} ${a.category} (was ${fmtPct(best)})`,
+            }));
+          }
+        }
+        prior.push({ pct: p, title: a.title });
+        hist[hk] = prior;
+      }
+    }
+    return targets;
+  }
+
+  // ---- Derived student stats --------------------------------------------------
+  function totals(state, sid) {
+    let xp = 0, gold = 0;
+    for (const e of state.ledger) if (e.sid === sid) { xp += e.xp; gold += e.gold; }
+    return { xp, gold };
+  }
+  function studentSummary(state, sid) {
+    const t = totals(state, sid);
+    const li = levelInfo(t.xp);
+    const peak = Math.max(li.level, (state.peak && state.peak[sid]) || 1);
+    return Object.assign({ sid }, t, li, { appearanceLevel: peak, stage: stageFor(peak) });
+  }
+
+  function achievementStats(state, sid, targets) {
+    const st = { scoredBySubject: {}, activities: 0, improved: false, pb: false, flawless: false, makeup: false };
+    for (const a of state.assessments) {
+      if (!a.finalized) continue;
+      const r = (state.results[a.id] || {})[sid];
+      if (!r) continue;
+      if (a.kind === 'activity') { if (r.status === 'done') st.activities++; continue; }
+      if (!SCORED.has(r.status) || r.score == null) continue;
+      st.scoredBySubject[a.subject] = (st.scoredBySubject[a.subject] || 0) + 1;
+      if (r.score >= a.max) st.flawless = true;
+      if (r.status === 'makeup_done') st.makeup = true;
+    }
+    for (const [k, t] of targets) {
+      if (t.sid !== sid) continue;
+      if (k.endsWith(':improve')) st.improved = true;
+      if (k.endsWith(':pb')) st.pb = true;
+    }
+    return st;
+  }
+
+  function achievementMet(id, st, sum) {
+    const n = (subj) => st.scoredBySubject[subj] || 0;
+    const anyScored = Object.keys(st.scoredBySubject).length > 0;
+    switch (id) {
+      case 'first_steps': return anyScored;
+      case 'getting_stronger': return st.improved;
+      case 'personal_best': return st.pb;
+      case 'flawless': return st.flawless;
+      case 'math_explorer': return n('Math') >= 5;
+      case 'wordsmith': return n('English') >= 5;
+      case 'science_seeker': return n('Science') >= 5;
+      case 'prepared': return st.activities >= 5;
+      case 'persistent': return st.makeup;
+      case 'century': return sum.xp >= 100;
+      case 'level5': return sum.level >= 5;
+      case 'legendary': return sum.level >= 10;
+      default: return false;
+    }
+  }
+
+  // ---- Reconcile: the only function that writes rewards -------------------------
+  /**
+   * Bring the ledger in line with current results. Returns a batch record that
+   * explains what changed (used by the Automatic Rewards screen).
+   * meta: { at, label, assessmentId, seed }
+   */
+  function reconcile(state, meta) {
+    const at = meta.at || new Date().toISOString();
+    const batchId = 'b' + (state.batches.length + 1);
+    const before = {};
+    for (const s of state.students) before[s.id] = studentSummary(state, s.id);
+
+    const targets = computeTargets(state);
+
+    // Current ledger sums per result key.
+    const sums = new Map();
+    for (const e of state.ledger) {
+      if (!e.key.startsWith('res:')) continue;
+      const cur = sums.get(e.key) || { xp: 0, gold: 0, n: 0, sid: e.sid, aId: e.aId, label: e.label };
+      cur.xp += e.xp; cur.gold += e.gold; cur.n++;
+      sums.set(e.key, cur);
+    }
+
+    const entries = [];
+    let alreadyRewarded = 0;
+    const keys = new Set([...targets.keys(), ...sums.keys()]);
+    for (const key of keys) {
+      const t = targets.get(key);
+      const cur = sums.get(key) || { xp: 0, gold: 0, n: 0 };
+      const dx = (t ? t.xp : 0) - cur.xp;
+      const dg = (t ? t.gold : 0) - cur.gold;
+      if (dx === 0 && dg === 0) {
+        if (t && cur.n > 0 && t.aId === meta.assessmentId) alreadyRewarded++;
+        continue;
+      }
+      const kind = cur.n === 0 ? 'award' : t ? 'adjustment' : 'reversal';
+      const src = t || cur;
+      entries.push({
+        id: batchId + '-' + (entries.length + 1), key, batch: batchId, at, kind,
+        sid: src.sid, aId: src.aId, xp: dx, gold: dg, label: kind === 'reversal' ? src.label + ' (reversed)' : src.label,
+        detail: kind === 'award' ? t.detail
+          : kind === 'adjustment' ? `Correction: ${t.detail} (was ${cur.xp} XP, ${cur.gold} gold)`
+          : 'Result no longer qualifies — reward reversed, not deleted',
+      });
+    }
+    state.ledger.push.apply(state.ledger, entries);
+
+    // One-time achievements. Loop because achievement XP can unlock level badges.
+    const newAch = [];
+    state.achievements = state.achievements || {};
+    for (let pass = 0; pass < 3; pass++) {
+      let found = false;
+      for (const s of state.students) {
+        const st = achievementStats(state, s.id, targets);
+        const sum = studentSummary(state, s.id);
+        const owned = state.achievements[s.id] = state.achievements[s.id] || {};
+        for (const ach of ACHIEVEMENTS) {
+          if (owned[ach.id] || !achievementMet(ach.id, st, sum)) continue;
+          owned[ach.id] = { at, batch: batchId };
+          newAch.push({ sid: s.id, id: ach.id });
+          found = true;
+          if (ach.xp) {
+            const e = { id: batchId + '-a' + newAch.length, key: `ach:${ach.id}:${s.id}`, batch: batchId, at, kind: 'award',
+              sid: s.id, aId: null, xp: ach.xp, gold: 0, label: 'Achievement: ' + ach.name, detail: ach.desc };
+            state.ledger.push(e); entries.push(e);
+          }
+        }
+      }
+      if (!found) break;
+    }
+
+    // Level changes and appearance unlocks (unlocks are kept even if a correction lowers XP).
+    state.peak = state.peak || {};
+    const levelUps = [], levelDowns = [], unlocks = [];
+    for (const s of state.students) {
+      const b = before[s.id];
+      const a = studentSummary(state, s.id);
+      if (a.level > b.level) levelUps.push({ sid: s.id, from: b.level, to: a.level, title: a.title });
+      if (a.level < b.level) levelDowns.push({ sid: s.id, from: b.level, to: a.level });
+      const prevPeak = state.peak[s.id] || b.level;
+      if (a.level > prevPeak) {
+        for (let l = prevPeak + 1; l <= a.level; l++) if (UNLOCKS[l]) unlocks.push({ sid: s.id, level: l, item: UNLOCKS[l] });
+      }
+      state.peak[s.id] = Math.max(prevPeak, a.level);
+    }
+
+    const batch = {
+      id: batchId, at, label: meta.label || 'Save', assessmentId: meta.assessmentId || null, seed: !!meta.seed,
+      entries: entries.map((e) => e.id), xp: entries.reduce((n, e) => n + e.xp, 0), gold: entries.reduce((n, e) => n + e.gold, 0),
+      awards: entries.filter((e) => e.kind === 'award').length,
+      adjustments: entries.filter((e) => e.kind !== 'award').length,
+      alreadyRewarded, achievements: newAch, levelUps, levelDowns, unlocks,
+    };
+    state.batches.push(batch);
+    return batch;
+  }
+
+  const Engine = {
+    RULES, LEVELS, UNLOCKS, STAGES, ACHIEVEMENTS, SCORE_STATUSES, ACTIVITY_STATUSES, SCORED,
+    pct, baseXp, coinsFor, fmtPct, levelInfo, stageFor, validateScore,
+    computeTargets, reconcile, totals, studentSummary, byDate,
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
+  else root.Engine = Engine;
+})(typeof window !== 'undefined' ? window : globalThis);

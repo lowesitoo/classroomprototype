@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom Quest · Concept Prototype</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <a class="brand" href="#/dashboard">
+      <span class="brand-art" id="brand-art"></span>
+      <span><strong>Classroom Quest</strong><small>working name · concept prototype</small></span>
+    </a>
+    <nav class="nav" id="nav-icons" aria-label="Screens">
+      <a href="#/dashboard" data-route="dashboard"><span data-ic="home"></span>Teacher Dashboard</a>
+      <a href="#/scores" data-route="scores"><span data-ic="quill"></span>Quick Score Entry</a>
+      <a href="#/rewards" data-route="rewards"><span data-ic="gem"></span>Automatic Rewards</a>
+      <a href="#/heroes" data-route="heroes"><span data-ic="shield"></span>Character Progression</a>
+      <a href="#/display" data-route="display"><span data-ic="screen"></span>Classroom Display</a>
+    </nav>
+    <div class="sidebar-foot">
+      <p>All pupils and scores are fictional. Changes are simulated in this browser only.</p>
+      <button type="button" id="reset-demo" class="btn btn-sm btn-dark">Reset demo data</button>
+    </div>
+  </aside>
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <script src="js/engine.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
