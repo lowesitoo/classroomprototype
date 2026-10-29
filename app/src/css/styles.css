@@ -593,3 +593,10 @@ label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-
 .wiz-class { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 8px; }
 .wiz-pupils { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 2px 12px; margin-top: 8px; }
 .history-table td.nowrap { white-space: nowrap; }
+/* M5: CSV pupil lists */
+.csv-import { margin-top: 12px; }
+.csv-box { margin-top: 8px; display: grid; gap: 8px; }
+.csv-summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tag.tag-bad { background: #fde2e2; color: #9b1c1c; }
+.tag.tag-muted { background: rgba(0,0,0,.06); color: #6b6577; }
+.csv-preview select { margin-left: 6px; }
