@@ -2,8 +2,12 @@
 
 A teacher-operated, RPG-style progress tracker for elementary classes, as an installable Windows app with a **local SQLite database**. It is installed per user, needs no admin rights, and runs fully offline. Nothing is sent to the internet.
 
-**Current version: 0.2.0-alpha.5 (Phase B, milestone M5)**
-- **What's new in M5:**
+**Current version: 0.2.0-alpha.6 (Phase B, milestone M6)**
+- **What's new in M6:**
+  - A **red banner on every screen** after two automatic backups fail in a row, with **Back up now** right in the banner. One failure shows a warning on Data & Backup and the dashboard.
+  - **Check data runs after every restore**; if it finds problems, a dialog lists them (the previous data stays in a safety copy).
+  - Verified: a backup restored on a **clean install** ("Restore from a backup" on the welcome screen) reproduces every year, section, subject, pupil, result and XP total exactly.
+- **From M5:**
   - **Export a pupil list** (CSV, UTF-8, opens in Excel) for one section or the whole year: identity columns only, no scores, XP, gold or badges. Allowed in completed years. Names that start with = + - @ are neutralised so they can't run as Excel formulas.
   - **Import a pupil list** into a section (Classes & Pupils) or in the new-year wizard: choose a file or paste the list. Accepted: the versioned file this app exports, or a simple two-column first name / last name file, with or without a header (comma or semicolon).
   - A **preview** shows every row as New, Already here (same pupil ID), Possible duplicate (same name: you choose "same pupil" or "new pupil"; never merged automatically), Already enrolled (skipped) or Invalid (with a plain-language reason). Existing pupils are never changed; differences are only shown. One transaction, audited. Import never creates assessments, results, rewards, badges or progression.
@@ -28,13 +32,13 @@ A teacher-operated, RPG-style progress tracker for elementary classes, as an ins
   - An **empty first start** (no demo data).
   - A reviewed migration for 0.1 data.
 - **What comes next:**
-  - Backup and restore polish (M6), then the 0.2.0 release checks (M7).
+  - The 0.2.0 release checks (M7).
 
 See `../docs/phase-b-plan-final.md`.
 
 ## For teachers: install
 
-1. Run `Classroom Quest Setup 0.2.0-alpha.5.exe`. It installs in a few seconds, with no questions asked.
+1. Run `Classroom Quest Setup 0.2.0-alpha.6.exe`. It installs in a few seconds, with no questions asked.
 2. Windows may show **"Windows protected your PC"** because the installer isn't code-signed yet. Click **More info → Run anyway**.
 3. Open **Classroom Quest** from the desktop or Start-menu shortcut.
 
@@ -140,11 +144,11 @@ Useful while developing:
 - **0.1 backups** can be restored; they then go through the migration review.
 - **Startup recovery:** if the database can't be read, the latest daily backup is offered, and the unreadable file is kept.
 
-## Verified (0.2.0-alpha.5)
+## Verified (0.2.0-alpha.6)
 
-- **Unit tests:** 104 pass, 0 fail. 2 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
+- **Unit tests:** 107 pass, 0 fail. 1 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
 - **Browser demo tests:** 10/10. The demo files are pinned and unchanged.
-- **Journey tests:** 12/12 on the real app, the real demo and the packaged build:
+- **Journey tests:** 14/14 on the real app, the real demo and the packaged build:
   - fresh install (empty workspace, setup through the form, keyboard entry, validation, paste, absent and excused, re-save without duplicates, correction, restart persistence)
   - 0.1 upgrade via the review screen (legacy label offered, XP preserved, make-up)
   - "Start fresh"
@@ -152,6 +156,7 @@ Useful while developing:
   - M3: rename, archive with inline confirmation (results still visible), restore, delete a draft, per-subject XP adding up to the one total, projector payload without score fields and refusing other requests
   - M4: completing with the typed name and a draft, read-only grid, wizard cancel, copy as the next grade, carry-over with one pupil leaving, fresh start at Level 1, reopen with a reason, History
   - M5: export through the Save dialog, edit in "Excel", import a real file through the file picker with a duplicate decision, a pasted list in the new-year wizard
+  - M6: failure banner on every screen after two failures, backup from the banner; clean install → restore from the welcome screen with identical years, sections, pupils and totals
   - projector (no raw scores)
   - backup → change → restore with the older-backup confirmation; invalid file refused
   - renderer security (no Node, allow-listed calls only, navigation blocked)

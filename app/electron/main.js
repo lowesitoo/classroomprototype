@@ -184,7 +184,11 @@ function registerIpc() {
     const res = data.restoreFrom(file);
     if (!res.ok) { await ask.message(win, { type: 'error', title: 'Restore failed', message: res.error }); return res; }
     broadcast('state:changed', null);
-    return { ok: true, state: res.state };
+    if (res.check && !res.check.ok) {
+      await ask.message(win, { type: 'warning', title: 'Restored, with warnings', message: 'The backup was restored, but Check data found problems.',
+        detail: res.check.issues.slice(0, 8).join('\n') + '\n\nYour previous data was kept as a safety copy in the backups folder.' });
+    }
+    return { ok: true, state: res.state, check: res.check ? { ok: res.check.ok, issues: res.check.issues.length } : null };
   }
 
   handle('backup:restoreFile', async (ev) => {

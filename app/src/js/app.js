@@ -1150,7 +1150,21 @@
   }
   function backupDue() { return backupWarnings().length > 0; }
   function lastBackupText() { return backupInfo && backupInfo.external ? ago(backupInfo.external.at) : 'never'; }
+  /** Red banner on every screen after two failed automatic backups in a row (§9). */
+  function paintGlobalBanner() {
+    const el = $('#global-banner');
+    if (!el) return;
+    const f = backupInfo && backupInfo.automatic ? backupInfo.automatic.failures : 0;
+    const show = f >= 2 && !IS_DISPLAY_WINDOW && startup && startup.state === 'ready';
+    el.hidden = !show;
+    el.innerHTML = show ? `<div class="notice bad banner">${icon('shield')}<div><strong>Automatic backups are failing</strong> (${f} times in a row: ${esc(backupInfo.automatic.lastError || 'unknown error')}).
+      Save a backup to a USB drive or another location now. <span class="row-actions left"><button type="button" class="btn btn-sm btn-primary" id="banner-backup">Back up now</button>
+      <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></span></div></div>` : '';
+    const b = $('#banner-backup');
+    if (b) b.addEventListener('click', exportBackup);
+  }
   function paintBackupStatus() {
+    paintGlobalBanner();
     const el = $('#backup-status');
     if (!el || !backupInfo) return;
     const w = backupWarnings();
@@ -1224,6 +1238,7 @@
     render();
     toast('Backup restored');
   }
+  // (Check data runs in the main process after every restore; problems are shown in a dialog.)
 
   // =============================================================================
   // First start: empty workspace setup (no demo data)
@@ -2070,6 +2085,7 @@
     document.body.classList.toggle('mode-setup', r.name === 'setup' || r.name === 'migrate');
     paintContext();
     paintContextBar();
+    paintGlobalBanner();
     document.body.classList.toggle('year-completed', !!(state && state.context && state.context.yearStatus === 'completed'));
     $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (NAV_OF[r.name] || r.name)));
     const view = $('#view');
