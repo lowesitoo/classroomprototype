@@ -1,22 +1,26 @@
-// Requirements fixed in Phase A for later phases. Recorded as pending (todo) tests so they
-// show up in every test run until they are implemented. See docs/data-model-v2.md.
+// Acceptance criteria from docs/phase-b-plan-final.md that later milestones must turn into real tests.
+// Recorded as pending (todo) so they appear in every run until implemented.
 const test = require('node:test');
 
-// Phase B — data model v2 migration
-test.todo('v1 → v2 migration of the v0.1.0 fixture keeps every pupil, result and per-pupil XP/gold total');
-test.todo('v1 → v2 migration of a synthetic ~600-pupil database completes and verifies totals');
-test.todo('v1 → v2 migration failing at any step leaves the file at format 1 and usable');
-test.todo('a format-1 backup restores into a format-2 app (migrated on open, with pre-migration copy)');
-test.todo('teacher assignments: Teacher A Math for Grades 2–4 and Teacher B English for Grades 2–4 share the same pupil rows');
-test.todo('reassignment ends the old assignment; historical assessments keep their original teacher');
-test.todo('pupil changing section keeps all XP, badges and history (enrollment dated, not copied)');
+// M2 — workspace and class management
+test.todo('M2: create, open, switch and rename academic years; the active year and class are always visible');
+test.todo('M2: adding a second class to a grade asks for names; renaming changes no records');
+test.todo('M2: pupils can be created, edited and archived; enrollment one class per pupil per year (UI)');
+test.todo('M2: mid-year class move and leaving through the UI write an audit record and no reward rows (D11)');
 
-// Phase C — Level 100
-test.todo('level 1–100 thresholds follow the documented curve; requirement increases every level');
-test.todo('level migration never lowers any pupil\'s level (all XP values 0…3,200 on the old scale)');
-test.todo('peak appearance level converts from the 1–10 scale without losing any unlocked look');
-test.todo('old save reports keep their level numbers (levelScale 1); new ones are levelScale 2');
+// M3 — assessments, progression, projector
+test.todo('M3: archive / restore / delete-draft from the UI; archived results stay visible to the teacher');
+test.todo('M3: per-subject XP breakdown in the teacher view; one level per pupil per year');
+test.todo('M3: projector reads a dedicated display payload without any score fields');
 
-// Phase E — team quests
-test.todo('group score rewards each present member once; re-saving or editing never duplicates');
-test.todo('absent group members get no reward and no penalty; changing teams later rewrites nothing');
+// M4 — year lifecycle and carry-over
+test.todo('M4: complete a year (typed confirmation) → read-only; reopen is logged; year events append-only');
+test.todo('M4: new-year wizard: carry over / CSV / fresh; cancel changes nothing; everyone starts at L1, 0 XP, 0 gold');
+test.todo('M4: reopening and correcting year 1 leaves year 2 byte-identical (through the UI)');
+
+// M5 — CSV pupil lists
+test.todo('M5: versioned and two-column CSV import with preview; possible duplicates never merged; no academic data imported');
+
+// M6 / M7 — backup UX and release
+test.todo('M6: backup-failure banner after two consecutive failures; older-backup confirmation through the UI');
+test.todo('M7: restore on a second Windows profile; migration rehearsal on copies of real 0.1.x data folders');

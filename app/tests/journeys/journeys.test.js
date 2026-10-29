@@ -1,5 +1,5 @@
-// User journeys on the real desktop app and the real browser demo (isolated data, demo pupils only).
-// Run with: npm run test:journeys   (needs the Electron runtime; ~1 minute)
+// User journeys on the real desktop app (format 2) and the real browser demo.
+// Isolated temporary data folders; fictional pupils only. Run with: npm run test:journeys
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -10,203 +10,263 @@ const H = require('./harness.js');
 test.afterEach(() => H.closeAll()); // never leave Electron running, even when a test fails
 const skip = !H.ELECTRON && 'Electron runtime not installed';
 const REPO = path.resolve(H.APP_DIR, '..');
-const step = (m) => { if (process.env.CQ_JOURNEY_DEBUG) process.stderr.write('  · ' + m + String.fromCharCode(10)); };
+const FIXTURE = path.join(H.APP_DIR, 'tests', 'fixtures', 'v0.1.0-demo.cqbackup');
 
 const snapshotJs = `(() => { const s = CQ.state; return {
-  ledger: s.ledger.length, batches: s.batches.length,
+  ledger: s.ledger.length, reports: s.batches.length,
   xp: Object.fromEntries(s.students.map((p) => [p.id, Engine.totals(s, p.id).xp])),
-  mq4: s.results.mq4 || null, levels: Object.fromEntries(s.students.map((p) => [p.id, Engine.studentSummary(s, p.id).level])) }; })()`;
+  results: s.results }; })()`;
 
-async function openGrid(page, aId) {
-  await page.eval(`location.hash = '#/scores?a=${aId}'`);
-  await H.waitFor(() => page.eval(`!!document.querySelector('#entry-table') && document.title.startsWith('Score Entry')`), 'score grid');
-}
-const focusRow = (page, sid) => page.eval(`(() => { const el = document.querySelector('tr[data-sid="${sid}"] .score-in'); el.focus(); el.select(); return true; })()`);
+const focused = (page) => page.eval(`document.activeElement.closest('tr') && document.activeElement.closest('tr').dataset.sid`);
 async function expectFocus(page, sid, what) {
   try { await H.waitFor(async () => (await focused(page)) === sid, what); } catch (e) {
-    const ctx = await page.eval(`({ active: document.activeElement && document.activeElement.outerHTML.slice(0, 160), activeRow: document.activeElement && document.activeElement.closest('tr') && document.activeElement.closest('tr').getAttribute('data-sid'), statuses: Object.fromEntries([...document.querySelectorAll('tr[data-sid]')].slice(0, 5).map((r) => [r.dataset.sid, r.querySelector('.status-in').value])), tag: document.activeElement && document.activeElement.tagName, rows: Object.fromEntries([...document.querySelectorAll('tr[data-sid]')].slice(0, 5).map((r) => [r.dataset.sid, (r.querySelector('.score-in') || {}).value])), hasFocus: document.hasFocus() })`).catch(() => ({}));
+    const ctx = await page.eval(`({ active: document.activeElement && document.activeElement.outerHTML.slice(0, 160) })`).catch(() => ({}));
     throw new Error(e.message + ' — ' + JSON.stringify(ctx));
   }
 }
-const focused = (page) => page.eval(`document.activeElement.closest('tr') && document.activeElement.closest('tr').dataset.sid`);
+async function ready(page) {
+  await H.waitFor(() => page.eval('!!(window.CQ && document.querySelector("#view").children.length)'), 'app ready');
+}
+async function route(page, hash, check) {
+  await page.eval(`location.hash = '${hash}'`);
+  await H.waitFor(() => page.eval(check), 'route ' + hash);
+}
+/** Complete first-run setup through the real form. */
+async function setupThroughUi(page, pupils) {
+  await H.waitFor(() => page.eval(`!!document.querySelector('#setup-form')`), 'setup screen');
+  await page.eval(`(() => {
+    const set = (id, v) => { const el = document.querySelector(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
+    set('#su-teacher', 'Teacher Test'); set('#su-grade', 'Grade 4'); set('#su-class', 'Archimedes');
+    document.querySelector('[data-subject="Math"]').click(); document.querySelector('[data-subject="English"]').click();
+    set('#su-pupils', ${JSON.stringify(pupils.join('\n'))});
+    document.querySelector('#su-create').click(); return 1; })()`);
+  await H.waitFor(() => page.eval(`!!(CQ.state && CQ.state.students.length === ${pupils.length})`), 'workspace created');
+}
+async function createQuiz(page, title) {
+  await route(page, '#/scores?new=1', `!!document.querySelector('#quick-new')`);
+  await page.eval(`(() => { document.querySelector('#qn-title').value = ${JSON.stringify(title)}; document.querySelector('#qn-max').value = '20';
+    document.querySelector('#quick-new').requestSubmit(); return 1; })()`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#entry-table') && CQ.state.assessments.some((a) => a.title === ${JSON.stringify(title)})`), 'assessment created');
+  return page.eval(`CQ.state.assessments.find((a) => a.title === ${JSON.stringify(title)}).id`);
+}
+async function saveGrid(page) {
+  const before = await page.eval('CQ.state.batches.length');
+  await page.eval(`document.querySelector('#save-btn').click(), 1`);
+  await H.waitFor(() => page.eval(`location.hash.startsWith('#/rewards/') && CQ.state.batches.length > ${before}`), 'saved');
+  return page.eval('CQ.state.batches[CQ.state.batches.length - 1]');
+}
+const rowSid = (page, i) => page.eval(`document.querySelectorAll('#entry-table tbody tr')[${i}].dataset.sid`);
+const focusRow = (page, sid) => page.eval(`(() => { const el = document.querySelector('tr[data-sid="${sid}"] .score-in'); el.focus(); el.select(); return true; })()`);
+async function migrateFixture(page) {
+  await H.waitFor(() => page.eval(`!!document.querySelector('#mg-go')`), 'migration review');
+  await page.eval(`document.querySelector('#mg-go').click(), 1`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#mg-continue')`), 'migration summary');
+  await page.eval(`document.querySelector('#mg-continue').click(), 1`);
+  await H.waitFor(() => page.eval('!!(CQ.state && CQ.state.students.length === 16)'), 'migrated workspace');
+}
 
-test('desktop: score entry, drafts, corrections and persistence across restarts', { skip, timeout: 120000 }, async () => {
+test('fresh install: empty workspace, setup, keyboard score entry, no duplicate rewards, persistence', { skip, timeout: 150000 }, async () => {
   const dir = H.tempDir('cq-journey-');
-
-  // 1. First launch seeds the demo class; a typed score is autosaved as a draft.
-  step("1. First launch seeds the demo class; a typed score is autosaved as a draft.");
   let app = await H.launchApp(dir);
   let page = await app.page('index.html');
-  await H.ready(page);
-  assert.equal(await page.eval('CQ.state.students.length'), 16);
-  await openGrid(page, 'mq4');
-  await focusRow(page, 's01');
-  await page.type('17');
-  await H.waitFor(() => page.eval(`CQ.state.drafts.mq4 && CQ.state.drafts.mq4.rows.s01.raw === '17'`), 'draft in memory');
-  await H.sleep(300);
-  await app.close();
-  assert.ok(fs.existsSync(path.join(dir, 'backups')) || true);
+  await ready(page);
+  assert.equal(await page.eval(`!!document.querySelector('#setup-form')`), true, 'first start shows setup, not data');
+  assert.equal(await page.eval(`getComputedStyle(document.querySelector('.nav')).display`), 'none');
+  assert.match(await page.eval(`document.querySelector('.setup').innerText`), /shares it/);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes', 'Dan Lim', 'Eva Tan', 'Fe Ramos']);
+  assert.equal(await page.eval('CQ.state.ledger.length'), 0, 'no demo rewards');
+  assert.equal(await page.eval('CQ.state.classInfo.name'), 'Grade 4 · Archimedes');
+  assert.deepEqual(await page.eval('CQ.state.context.subjects.map((s) => s.name)'), ['Math 4', 'English 4']);
 
-  // 2. Restart: the draft survived. Enter scores with the keyboard, validation, paste.
-  step("2. Restart: the draft survived. Enter scores with the keyboard, validation, paste.");
-  app = await H.launchApp(dir);
-  page = await app.page('index.html');
-  await H.ready(page);
-  assert.equal(await page.eval(`CQ.state.drafts.mq4.rows.s01.raw`), '17', 'draft persisted across restart');
-  await openGrid(page, 'mq4');
-  assert.equal(await page.eval(`document.querySelector('tr[data-sid="s01"] .score-in').value`), '17');
-  await focusRow(page, 's01');
+  const qid = await createQuiz(page, 'Quiz 1');
+  const sids = []; for (let i = 0; i < 6; i++) sids.push(await rowSid(page, i));
+  await expectFocus(page, sids[0], 'first pupil focused');
   await page.type('18');
   await page.key('Enter');
-  await expectFocus(page, 's02', 'Enter moves to the next pupil');
+  await expectFocus(page, sids[1], 'Enter moves to the next pupil');
   await page.type('25');
-  await H.waitFor(() => page.eval(`document.querySelector('tr[data-sid="s02"]').classList.contains('has-err')`), 'out-of-range error');
-  assert.equal(await page.eval(`document.querySelector('tr[data-sid="s02"] .err').textContent`), 'Above max (20)');
+  await H.waitFor(() => page.eval(`document.querySelector('tr[data-sid="${sids[1]}"]').classList.contains('has-err')`), 'out-of-range error');
   assert.equal(await page.eval(`document.querySelector('#save-btn').disabled`), true, 'save blocked while invalid');
   await page.key('Backspace'); await page.key('Backspace');
   await page.type('16');
-  assert.equal(await page.eval(`document.querySelector('#save-btn').disabled`), false);
   await page.key('Enter');
-  await expectFocus(page, 's03', 'focus on s03');
-  await page.key('a'); // s03 absent
-  await H.waitFor(() => page.eval(`document.querySelector('tr[data-sid="s03"] .status-in').value === 'absent'`), 'A marks absent');
-  await expectFocus(page, 's04', 'marking absent moves on');
-  await page.key('ArrowUp');
-  await expectFocus(page, 's03', 'ArrowUp moves back');
-  await page.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '15\\n14\\nE\\n20');
-    document.querySelector('tr[data-sid="s04"] .score-in').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return 1; })()`);
-  const rows = await page.eval(`CQ.state.drafts.mq4.rows`);
-  assert.deepEqual([rows.s04.raw, rows.s05.raw, rows.s06.status, rows.s07.raw], ['15', '14', 'excused', '20'], 'spreadsheet paste fills downward');
-  const before = await page.eval(snapshotJs);
-  await page.eval(`document.querySelector('#save-btn').click(), 1`);
-  await H.waitFor(() => page.eval(`location.hash.startsWith('#/rewards/')`), 'rewards screen');
+  await expectFocus(page, sids[2], 'focus on third pupil');
+  await page.key('a');
+  await H.waitFor(() => page.eval(`document.querySelector('tr[data-sid="${sids[2]}"] .status-in').value === 'absent'`), 'A marks absent');
+  await expectFocus(page, sids[3], 'marking absent moves on');
+  await page.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', '15\\n14\\nE');
+    document.querySelector('tr[data-sid="${sids[3]}"] .score-in').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); return 1; })()`);
+  await H.waitFor(() => page.eval(`CQ.state.drafts['${qid}'] && CQ.state.drafts['${qid}'].rows['${sids[5]}'].status === 'excused'`), 'paste fills downward');
+  const report = await saveGrid(page);
+  assert.equal(report.mode, 'first');
   const afterSave = await page.eval(snapshotJs);
-  assert.equal(afterSave.xp.s01 - before.xp.s01 >= 46, true, '18/20 earns at least 46 XP');
-  assert.equal(await page.eval(`CQ.state.ledger.filter((e) => e.aId === 'mq4' && (e.sid === 's03' || e.sid === 's06')).length`), 0, 'absent and excused earn nothing');
-  assert.equal(afterSave.xp.s03, before.xp.s03, 'absence does not deduct XP');
+  assert.equal(afterSave.xp[sids[0]], 46 + 10, '18/20 → 46 XP + First Steps');
+  assert.equal(afterSave.xp[sids[2]], 0, 'absent: no XP, no penalty');
+  assert.equal(afterSave.xp[sids[5]], 0, 'excused: no XP');
 
-  // 3. Saving the same results again grants nothing.
-  step("3. Saving the same results again grants nothing.");
+  // Saving the same results again grants nothing.
   await page.eval(`document.querySelector('#resave').click(), 1`);
-  await H.waitFor(() => page.eval(`CQ.state.batches.length === ${afterSave.batches + 1}`), 're-save batch');
+  await H.waitFor(() => page.eval(`CQ.state.batches.length === ${afterSave.reports + 1}`), 're-save');
   assert.equal(await page.eval(`CQ.state.batches[CQ.state.batches.length - 1].entries.length`), 0, 'no duplicate rewards');
+  assert.equal(await page.eval('CQ.state.ledger.length'), afterSave.ledger);
 
-  // 4. A correction posts only the difference.
-  step("4. A correction posts only the difference.");
-  await openGrid(page, 'mq4');
-  await focusRow(page, 's01');
-  await page.type('12');
-  await page.eval(`document.querySelector('#save-btn').click(), 1`);
-  await H.waitFor(() => page.eval(`CQ.state.batches[CQ.state.batches.length - 1].mode === 'correction'`), 'correction batch');
-  const corrected = await page.eval(snapshotJs);
-  assert.equal(corrected.xp.s01 - afterSave.xp.s01, (10 + Math.round(40 * 0.6)) - 46 - (await page.eval(`CQ.state.ledger.filter((e) => e.sid === 's01' && e.aId === 'mq4' && e.kind === 'reversal').reduce((n, e) => n - e.xp, 0)`)));
-  assert.equal(await page.eval(`CQ.state.ledger.filter((e) => e.sid === 's01' && e.aId === 'mq4' && e.kind === 'award').length >= 1`), true, 'original award kept in history');
+  // A correction posts only the difference.
+  await route(page, `#/scores?a=${qid}`, `!!document.querySelector('#entry-table')`);
+  await focusRow(page, sids[0]);
+  await page.type('20');
+  const corr = await saveGrid(page);
+  assert.equal(corr.mode, 'correction');
+  assert.equal(await page.eval(`Engine.totals(CQ.state, '${sids[0]}').xp`), 50 + 10);
+  const final = await page.eval(snapshotJs);
+  await app.close();
 
-  // 5. Make-up: typing a score for a make-up-pending pupil completes the make-up.
-  step("5. Make-up: typing a score for a make-up-pending pupil completes the make-up.");
-  await openGrid(page, 'sp3');
+  app = await H.launchApp(dir);
+  page = await app.page('index.html');
+  await ready(page);
+  await H.waitFor(() => page.eval('!!CQ.state'), 'loaded');
+  assert.deepEqual(await page.eval(snapshotJs), final, 'everything persisted across restart');
+  assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => f.startsWith('auto-')), 'daily backup made');
+  assert.deepEqual(page.errors(), []);
+});
+
+test('upgrade from 0.1: migration review, legacy label offered, history preserved, make-up journey', { skip, timeout: 120000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#mg-go')`), 'migration review');
+  const text = await page.eval(`document.querySelector('.setup').innerText`);
+  assert.match(text, /sample class/);
+  assert.match(text, /Nothing has been changed yet/);
+  assert.equal(await page.eval(`document.querySelector('#mg-class').value`), '', 'section not inferred silently');
+  await page.eval(`document.querySelector('#mg-use-label').click(), 1`);
+  assert.equal(await page.eval(`document.querySelector('#mg-class').value`), 'Sunflower Guild');
+  await page.eval(`document.querySelector('#mg-go').click(), 1`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#mg-continue')`), 'migration summary');
+  assert.match(await page.eval(`document.querySelector('.setup').innerText`), /ledger: 310 → 310/);
+  await page.eval(`document.querySelector('#mg-continue').click(), 1`);
+  await H.waitFor(() => page.eval(`!!(CQ.state && CQ.state.students.length === 16)`), 'migrated workspace');
+  assert.equal(await page.eval('CQ.state.classInfo.name'), 'Grade 4 · Sunflower Guild');
+  assert.equal(await page.eval(`Engine.totals(CQ.state, 's16').xp`), 726, 'historical XP exactly preserved');
+  assert.ok(fs.readdirSync(dir).some((f) => /v1-original/.test(f)), 'original 0.1 file kept');
+
+  // Make-up: typing a score for a make-up-pending pupil completes the make-up.
+  await route(page, '#/scores?a=sp3', `!!document.querySelector('tr[data-sid="s14"]')`);
   await focusRow(page, 's14');
   assert.equal(await page.eval(`document.querySelector('tr[data-sid="s14"] .status-in').value`), 'makeup_pending');
   await page.type('21');
   assert.equal(await page.eval(`document.querySelector('tr[data-sid="s14"] .status-in').value`), 'makeup_done');
-  await page.eval(`document.querySelector('#save-btn').click(), 1`);
-  await H.waitFor(() => page.eval(`!!(CQ.state.achievements.s14 || {}).persistent`), 'Persistent Hero badge');
-  const final = await page.eval(snapshotJs);
-  await app.close();
-
-  // 6. Restart: everything is exactly as it was.
-  step("6. Restart: everything is exactly as it was.");
-  app = await H.launchApp(dir);
-  page = await app.page('index.html');
-  await H.ready(page);
-  assert.deepEqual(await page.eval(snapshotJs), final);
-  assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => f.startsWith('auto-')), 'daily backup made');
-  assert.deepEqual(page.errors(), [], 'no page errors');
-  await app.close();
+  await saveGrid(page);
+  assert.equal(await page.eval(`!!(CQ.state.achievements.s14 || {}).persistent`), true, 'Persistent Hero badge');
+  assert.deepEqual(page.errors(), []);
 });
 
-test('desktop: projector window opens, celebrates, syncs settings and closes', { skip, timeout: 90000 }, async () => {
+test('upgrade from 0.1: "Start fresh" keeps the old file and opens an empty setup', { skip, timeout: 60000 }, async () => {
   const dir = H.tempDir('cq-journey-');
+  fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#mg-fresh')`), 'migration review');
+  await page.eval(`document.querySelector('#mg-fresh').click(), 1`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#setup-form')`), 'empty setup');
+  assert.ok(fs.readdirSync(dir).some((f) => /v1-original/.test(f)));
+  assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => f.startsWith('before-migration')));
+});
+
+test('projector window: celebrates, no raw scores, settings sync, closes', { skip, timeout: 90000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
   const app = await H.launchApp(dir);
   const main = await app.page('index.html#');
-  await H.ready(main);
-  await main.eval(`location.hash = '#/rewards'`);
-  await H.waitFor(() => main.eval(`!!document.querySelector('#run-demo')`), 'rewards empty state');
-  await main.eval(`document.querySelector('#run-demo').click(), 1`); // save Math Quiz 4 with demo scores
-  await H.waitFor(() => main.eval(`CQ.state.batches.some((b) => b.live && b.levelUps.length)`), 'demo save with level-ups');
-
-  await main.eval(`document.querySelector('a[href="#/display"]').click(), 1`); // nav opens the projector window
+  await ready(main);
+  await migrateFixture(main);
+  await main.eval(`document.querySelector('a[href="#/display"]').click(), 1`);
   const disp = await app.page('window=display');
   await H.waitFor(() => disp.eval(`!!document.querySelector('.display')`), 'display rendered');
   assert.equal(await disp.eval(`getComputedStyle(document.querySelector('.sidebar')).display`), 'none');
-  await H.waitFor(() => disp.eval(`!!document.querySelector('.cele')`), 'automatic celebration');
+  await disp.eval(`document.querySelector('#dc-cele').click(), 1`);
+  await H.waitFor(() => disp.eval(`!!document.querySelector('.cele')`), 'celebration');
   await disp.key('Escape');
   await H.waitFor(() => disp.eval(`!document.querySelector('.cele')`), 'celebration skippable');
-  assert.equal(await disp.eval(`/\\d+%/.test(document.querySelector('.d-grid').innerText)`), false, 'no percentages on the projector');
-
+  // Pupil panels and the class strip must show no assessment scores or percentages. (The header's
+  // class-quest bar shows the whole class's shared XP progress; that is allowed.)
+  const shown = await disp.eval(`[...document.querySelectorAll('.d-grid, .d-party')].map((e) => e.innerText).join(' ')`);
+  assert.doesNotMatch(shown, /\d+\s*%|\b\d+\s*\/\s*(10|20|25|50)\b/, 'no percentages or raw scores on the projector');
+  const raw = await disp.eval(`(() => { const s = CQ.state; const out = [];
+    for (const a of s.assessments) for (const [pid, r] of Object.entries(s.results[a.id] || {})) if (r.score != null) out.push(r.score + '/' + a.max);
+    return out; })()`);
+  for (const r of new Set(raw)) assert.equal(shown.includes(r), false, 'raw score ' + r + ' shown');
   await disp.eval(`document.querySelector('#dc-lb').click(), 1`);
-  await H.waitFor(() => main.eval(`CQ.state.display.leaderboard === false`), 'setting synced to main window');
+  await H.waitFor(() => main.eval(`CQ.state.display.leaderboard === false`), 'setting synced to the main window');
   await disp.eval(`document.querySelector('.dc-exit').click(), 1`);
-  await H.waitFor(async () => !(await (await fetch(`http://127.0.0.1:${app.port}/json`)).json()).some((t) => t.url.includes('window=display')), 'display window closed');
+  await H.waitFor(async () => !(await (await fetch(`http://127.0.0.1:${app.port}/json`)).json()).some((t) => t.url.includes('window=display')), 'display closed');
   assert.deepEqual(main.errors().concat(disp.errors()), []);
-  await app.close();
 });
 
-test('desktop: back up, change, restore; invalid backups are refused', { skip, timeout: 90000 }, async () => {
+test('backup → change → restore through the UI; older backup confirmed; invalid file refused', { skip, timeout: 120000 }, async () => {
   const dir = H.tempDir('cq-journey-');
   const app = await H.launchApp(dir);
   const page = await app.page('index.html');
-  await H.ready(page);
-  const backupFile = path.join(dir, 'export', 'class.cqbackup');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz']);
+  const qid = await createQuiz(page, 'Quiz A');
+  const sid = await rowSid(page, 0);
+  await focusRow(page, sid); await page.type('10');
+  await saveGrid(page);
+  const backupFile = path.join(dir, 'usb', 'class.cqbackup');
   fs.mkdirSync(path.dirname(backupFile));
   app.answerDialogs({ savePath: backupFile });
-  await page.eval(`location.hash = '#/data'`);
-  await H.waitFor(() => page.eval(`!!document.querySelector('#do-export')`), 'data screen');
+  await route(page, '#/data', `!!document.querySelector('#do-export')`);
   await page.eval(`document.querySelector('#do-export').click(), 1`);
   await H.waitFor(() => fs.existsSync(backupFile), 'backup file written');
+  await H.waitFor(() => page.eval(`document.querySelector('#view').innerText.includes('File found at this location')`), 'external backup confirmed');
   const original = await page.eval(snapshotJs);
 
-  await page.eval(`location.hash = '#/rewards'`);
-  await H.waitFor(() => page.eval(`!!document.querySelector('#run-demo')`), 'rewards');
-  await page.eval(`document.querySelector('#run-demo').click(), 1`);
-  await H.waitFor(() => page.eval(`CQ.state.ledger.length > ${original.ledger}`), 'data changed');
+  await route(page, `#/scores?a=${qid}`, `!!document.querySelector('#entry-table')`);
+  await focusRow(page, sid); await page.type('20');
+  await saveGrid(page);
+  assert.notDeepEqual(await page.eval(snapshotJs), original);
 
-  // Restore through the Data & Backup screen.
   app.answerDialogs({ openPath: backupFile, confirm: true });
-  await page.eval(`location.hash = '#/data'`);
-  await H.waitFor(() => page.eval(`!!document.querySelector('#do-restore')`), 'data screen');
+  await route(page, '#/data', `!!document.querySelector('#do-restore')`);
   await page.eval(`document.querySelector('#do-restore').click(), 1`);
   await H.waitFor(async () => JSON.stringify(await page.eval(snapshotJs)) === JSON.stringify(original), 'restored state');
   assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => f.startsWith('before-restore-')), 'safety copy made');
 
-  // Junk file: refused, data unchanged.
-  const junk = path.join(dir, 'export', 'junk.cqbackup');
+  const junk = path.join(dir, 'usb', 'junk.cqbackup');
   fs.writeFileSync(junk, 'not a database');
   app.answerDialogs({ openPath: junk, confirm: true });
-  const r = await page.eval(`window.cq.restoreFromFile()`);
-  assert.equal(r.ok, false);
+  assert.equal((await page.eval(`window.cq.restoreFromFile()`)).ok, false);
   assert.deepEqual(await page.eval(snapshotJs), original);
   await app.close();
+  assert.match(app.output, /\[dialog\] This backup is older than your current data/);
   assert.match(app.output, /\[dialog\] This file could not be read as a Classroom Quest backup/);
 });
 
-test('desktop: renderer has no Node access and cannot navigate away', { skip, timeout: 60000 }, async () => {
+test('security: no Node in the renderer, no navigation away, only allow-listed data calls', { skip, timeout: 60000 }, async () => {
   const dir = H.tempDir('cq-journey-');
   const app = await H.launchApp(dir);
   const page = await app.page('index.html');
-  await H.ready(page);
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos']);
   assert.equal(await page.eval(`typeof require + '|' + typeof process`), 'undefined|undefined');
-  assert.deepEqual((await page.eval(`Object.keys(window.cq).sort()`)), ['backupInfo', 'desktop', 'exportBackup', 'load', 'onChanged', 'openBackupFolder', 'openDisplay', 'resetDemo', 'restoreFromFile', 'restoreLocal', 'save', 'savePatch']);
+  assert.deepEqual(await page.eval(`Object.keys(window.cq).sort()`), ['backupStatus', 'call', 'desktop', 'exportBackup', 'migrationFinalize', 'migrationPreview',
+    'migrationStartFresh', 'onChanged', 'openBackupFolder', 'openDisplay', 'quit', 'restoreFromFile', 'restoreLocal', 'startup']);
+  for (const m of ['addLedger', 'awardXp', 'save', 'savePatch', '__proto__', 'constructor']) {
+    assert.equal(await page.eval(`window.cq.call(${JSON.stringify(m)}, { xp: 9999 }).then(() => 'accepted', () => 'refused')`), 'refused', m);
+  }
+  const ledgerBefore = await page.eval('CQ.state.ledger.length');
   assert.equal(await page.eval(`window.open('https://example.com') === null`), true, 'pop-ups denied');
   await page.eval(`location.href = 'https://example.com/', 1`);
   await H.sleep(800);
   assert.match(await page.eval('location.href'), /^file:\/\/.*index\.html/, 'external navigation blocked');
-  assert.equal(await page.eval(`window.cq.savePatch({ evil: 1 }).then(() => 'saved', (e) => 'refused')`), 'refused');
   assert.equal(await page.eval(`navigator.permissions.query({ name: 'notifications' }).then((p) => p.state)`), 'denied');
-  await app.close();
+  assert.equal(await page.eval('CQ.state.ledger.length'), ledgerBefore);
 });
 
-test('browser demo: all screens render and the demo save works (no Electron APIs)', { skip, timeout: 60000 }, async () => {
+test('browser demo: unchanged, all screens render, demo save works (no Electron APIs)', { skip, timeout: 60000 }, async () => {
   const port = await H.freePort();
   const server = spawn(process.execPath, [path.join(REPO, 'serve.js')], { env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
   try {
@@ -223,18 +283,18 @@ test('browser demo: all screens render and the demo save works (no Electron APIs
     await H.waitFor(() => page.eval(`!!document.querySelector('#run-demo')`), 'rewards empty state');
     await page.eval(`document.querySelector('#run-demo').click(), 1`);
     await H.waitFor(() => page.eval(`(document.querySelector('.pipeline') || {}).innerText.includes('+889')`), 'demo rewards');
-    const errs = page.errors().filter((e) => !/fonts\.(googleapis|gstatic)\.com/.test(e.text));
-    assert.deepEqual(errs, []);
+    assert.deepEqual(page.errors().filter((e) => !/fonts\.(googleapis|gstatic)\.com/.test(e.text)), []);
     await h.close();
   } finally { server.kill(); }
 });
 
-test('packaged app (dist/win-unpacked) launches with bundled assets', { skip: skip || (!fs.existsSync(path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe')) && 'no unpacked build (run npm run build:dir)'), timeout: 60000 }, async () => {
+test('packaged app (dist/win-unpacked) starts with an empty workspace and bundled assets', { skip: skip || (!fs.existsSync(path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe')) && 'no unpacked build (run npm run build:dir)'), timeout: 60000 }, async () => {
   const dir = H.tempDir('cq-packaged-');
   const app = await H.launchApp(dir, { packagedExe: path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe') });
   const page = await app.page();
-  await H.ready(page);
+  await H.waitFor(() => page.eval('!!document.querySelector("#setup-form")'), 'setup screen in the packaged app');
   assert.equal(await page.eval('window.cq.desktop'), true);
+  assert.equal(await page.eval(`typeof window.Data`), 'undefined', 'no demo seed loaded');
   assert.equal(await page.eval(`document.fonts.check('600 20px Fredoka')`), true, 'bundled fonts load offline');
   assert.match(await page.eval('location.href'), /app\.asar/);
   assert.deepEqual(page.errors(), []);

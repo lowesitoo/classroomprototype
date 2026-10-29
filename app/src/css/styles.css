@@ -489,3 +489,15 @@ body.mode-display .view { padding: 0; }
 .path { font: 600 12.5px ui-monospace, Consolas, monospace; background: #fbf7ee; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin: 2px 0 10px; word-break: break-all; }
 .backup-list { list-style: none; margin: 8px 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .backup-list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; background: #fbf7ee; border: 1px solid var(--line); border-radius: 10px; }
+
+/* ---------- Phase B: first start and migration review ---------- */
+body.mode-setup .nav, body.mode-setup .sidebar-foot { display: none; }
+.setup { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.setup h1 { font-size: 30px; color: var(--royal); }
+.setup-head { display: flex; align-items: center; gap: 16px; }
+.setup textarea { font: 600 14.5px var(--font-body); color: var(--ink); background: #fff; border: 1.5px solid var(--line); border-radius: 10px; padding: 9px 11px; resize: vertical; }
+.setup .card { display: flex; flex-direction: column; gap: 12px; }
+.setup .chips { margin-top: 6px; }
+.notice.bad { background: var(--red-soft); border-color: #f2b8b8; color: #8a1f26; }
+.brand small#brand-context { color: #f5c542; font-weight: 700; }
+.field > span.muted { text-transform: none; letter-spacing: 0; font-weight: 600; }

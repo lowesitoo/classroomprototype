@@ -1,18 +1,22 @@
 // Bridge between the screens (renderer) and the main process. Only these calls are exposed.
+// Data changes go through call(), which the main process validates against an allow-list;
+// there is no way to send XP, gold or reward-ledger rows.
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cq', {
   desktop: true,
-  load: () => ipcRenderer.invoke('state:load'),
-  save: (state) => ipcRenderer.invoke('state:save', state),
-  savePatch: (patch) => ipcRenderer.invoke('state:patch', patch),
+  startup: () => ipcRenderer.invoke('app:startup'),
+  quit: () => ipcRenderer.invoke('app:quit'),
+  call: (method, args) => ipcRenderer.invoke('api:call', method, args),
   onChanged: (fn) => ipcRenderer.on('state:changed', () => fn()),
-  backupInfo: () => ipcRenderer.invoke('backup:info'),
+  migrationPreview: () => ipcRenderer.invoke('migration:preview'),
+  migrationFinalize: (choices) => ipcRenderer.invoke('migration:finalize', choices),
+  migrationStartFresh: () => ipcRenderer.invoke('migration:startFresh'),
+  backupStatus: () => ipcRenderer.invoke('backup:status'),
   exportBackup: () => ipcRenderer.invoke('backup:export'),
   restoreFromFile: () => ipcRenderer.invoke('backup:restoreFile'),
   restoreLocal: (name) => ipcRenderer.invoke('backup:restoreLocal', name),
   openBackupFolder: () => ipcRenderer.invoke('backup:openFolder'),
-  resetDemo: () => ipcRenderer.invoke('demo:reset'),
   openDisplay: () => ipcRenderer.invoke('display:open'),
 });

@@ -11,13 +11,15 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const V1 = require('./store.js');
 const W = require('./workspace.js');
 const E = require('../src/js/engine.js');
 
-// Used only to recognise the 0.1.x sample class; never used to create data.
-const DEMO_PUPIL_NAMES = ['Amara Okafor', 'Bea Santos', 'Caleb Nguyen', 'Diego Ramos', 'Elif Yilmaz', "Finn O'Brien", 'Hana Sato', 'Isla Reyes',
-  'Jonah Park', 'Kiko Dela Cruz', 'Leila Haddad', 'Mateo Cruz', 'Nia Johnson', 'Omar Siddiqui', 'Priya Raman', 'Theo Lindqvist'];
+// Recognises the 0.1.x sample class by fingerprints of its fictional pupil names, so the
+// app ships no demo content at all (D8). Never used to create data.
+const DEMO_NAME_FINGERPRINTS = new Set(["6e7ea443e98a3d9e","0656418860b5bc94","e5f8415b813ccfa6","8377ae9c4a2a895a","3ab2a56cd030a82d","e5eb2d06bab260c6","5fa1bb4123dd4dd4","0ed3a75c6717653b","3c58b705a72485bd","b28b87bc1a93e83f","968bd639480814d9","3c4200e0fc778d05","c548c606c0987a1d","4231b63fc7eb1e0a","0399e3d6a2d55f09","29eec2b74df693d7"]);
+const fingerprint = (name) => crypto.createHash('sha256').update('cq-demo:' + name).digest('hex').slice(0, 16);
 
 function readV1(file) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-migrate-'));
@@ -54,8 +56,7 @@ function parseClassName(name) {
 }
 
 function isDemoClass(state) {
-  const names = new Set(state.students.map((s) => s.name));
-  const matches = DEMO_PUPIL_NAMES.filter((n) => names.has(n)).length;
+  const matches = state.students.filter((s) => DEMO_NAME_FINGERPRINTS.has(fingerprint(s.name))).length;
   return matches >= 12 || (state.demoScores && Object.keys(state.demoScores).length > 0 && matches >= 8);
 }
 
@@ -113,18 +114,19 @@ function build(v1File, stagingFile, choices) {
   const st = readV1(v1File);
   const proposal = preview(v1File);
   const c = Object.assign({}, proposal, choices || {});
-  if (fs.existsSync(stagingFile)) fs.unlinkSync(stagingFile);
-  const ws = W.open(stagingFile);
-  const db = ws.db;
-  const q = (sql) => db.prepare(sql);
-  const t = new Date().toISOString();
-  const id = W.uuidv7;
+  // Validate the teacher's choices before creating any file.
   const teacher = norm(c.teacherName) || 'Teacher';
   const yearName = norm(c.yearName);
   const gradeName = norm(c.gradeName);
   if (!yearName) throw new W.UserError('Please enter the academic year name.');
   if (!gradeName) throw new W.UserError('Please enter the grade.');
   const className = c.className ? norm(c.className) : null;
+  if (fs.existsSync(stagingFile)) fs.unlinkSync(stagingFile);
+  const ws = W.open(stagingFile);
+  const db = ws.db;
+  const q = (sql) => db.prepare(sql);
+  const t = new Date().toISOString();
+  const id = W.uuidv7;
 
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -209,12 +211,15 @@ function build(v1File, stagingFile, choices) {
     throw e;
   }
 
-  const report = verify(st, ws);
-  report.choices = { teacherName: teacher, yearName, gradeName, className, subjects: c.subjects };
-  report.proposal = { yearReason: proposal.yearReason, legacyLabel: proposal.legacyLabel, issues: proposal.issues, isDemo: proposal.isDemo };
-  if (report.ok) ws.audit('migration_from_v1', null, report);
-  ws.close();
-  return report;
+  try {
+    const report = verify(st, ws);
+    report.choices = { teacherName: teacher, yearName, gradeName, className, subjects: c.subjects };
+    report.proposal = { yearReason: proposal.yearReason, legacyLabel: proposal.legacyLabel, issues: proposal.issues, isDemo: proposal.isDemo };
+    if (report.ok) ws.audit('migration_from_v1', null, report);
+    return report;
+  } finally {
+    ws.close(); // never leave the staging file open (it must be removable on failure)
+  }
 }
 
 /** Compare the format 1 source with the staged format 2 database. */

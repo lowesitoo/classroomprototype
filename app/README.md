@@ -1,27 +1,52 @@
 # Classroom Quest — Windows desktop app
 
-The concept prototype (one folder up) as an installable Windows app with a **local SQLite database**. It is installed per user on the teacher's own laptop, needs no admin rights, and runs fully offline. Nothing is sent to the internet.
+A teacher-operated, RPG-style progress tracker for elementary classes, as an installable Windows app with a **local SQLite database**. It is installed per user, needs no admin rights, and runs fully offline. Nothing is sent to the internet.
 
-**Current scope (0.1.1):** the five prototype screens on real local storage, with backup/restore and an installer. Phase A hardened storage, speed, tests and security without changing features. The app still starts with the fictional demo class; real class setup comes in Phase B.
+**Current version: 0.2.0-alpha.1 (Phase B, milestone M1)**
+- **What's new:**
+  - The new data format: Teacher → Academic Year → Grade → optional Section → Subjects.
+  - A trusted data layer in the main process.
+  - An **empty first start** (no demo data).
+  - A reviewed migration for 0.1 data.
+- **What comes next:**
+  - Managing several years, classes and pupils from the UI (M2).
+  - Year completion and carry-over (M4).
+  - CSV pupil lists (M5).
+
+See `../docs/phase-b-plan-final.md`.
 
 ## For teachers: install
 
-1. Run `Classroom Quest Setup 0.1.1.exe`. It installs in a few seconds, with no questions asked.
+1. Run `Classroom Quest Setup 0.2.0-alpha.1.exe`. It installs in a few seconds, with no questions asked.
 2. Windows may show **"Windows protected your PC"** because the installer isn't code-signed yet. Click **More info → Run anyway**.
 3. Open **Classroom Quest** from the desktop or Start-menu shortcut.
 
-To uninstall, go to **Settings → Apps → Classroom Quest → Uninstall**. Class data and backups are kept unless deleted by hand (see below).
+**First start, new computer.** Classroom Quest opens with an empty workspace and asks for:
+- your name and the academic year
+- your grade, and a section name if you want one (it can stay blank)
+- the subjects you teach that class
+- your pupils (optional: they can be added later)
+
+**First start after using 0.1.** Classroom Quest shows **Update your Classroom Quest data** and changes nothing until you choose:
+- **Migrate this data:** review the proposed year, grade, section and subjects first.
+- **Start fresh instead.**
+- **Not now.**
+
+Either way, the old file is kept and backed up. 0.1 always started with a fictional sample class, so *Start fresh* is recommended unless you entered scores you want to keep.
+
+**Shared computers.** The workspace belongs to the Windows account. Everyone using the same Windows account shares it, so each teacher should use their own Windows account.
+
+To uninstall, go to **Settings → Apps → Classroom Quest → Uninstall**. Classroom data and backups are kept unless deleted by hand (see below).
 
 ## For developers
 
 ```bash
 npm install
 npm start              # run the app
-npm test               # unit tests: engine, storage, migrations, backups, patches, shared code
+npm test               # unit tests: data layer, migration, engine, backups, demo freeze
 npm run build:dir      # unpacked build in dist/win-unpacked (fast)
 npm run test:journeys  # drives the real app + browser demo (run build:dir first for the packaged check)
 npm run bench          # performance on a synthetic ~600-pupil school (see ../docs/benchmarks.md)
-npm run sync-demo      # copy shared engine/data/art to the browser demo after editing them
 npm run dist           # build dist/Classroom Quest Setup <version>.exe
 ```
 
@@ -31,88 +56,105 @@ Useful while developing:
 
 - `CQ_DATA_DIR=<folder> npm start` uses a throwaway data folder instead of the real one. **Tests always use temporary folders and never touch `%APPDATA%\Classroom Quest`.**
 - `Ctrl+Shift+I` opens DevTools in unpackaged runs.
-- `src/index.html` also opens in a plain browser, falling back to `localStorage` (no backup features).
 
 ### Layout
 
 | Path | Purpose |
 |---|---|
-| `electron/main.js` | Main process: windows, IPC (sender-checked), security defaults, startup recovery |
-| `electron/backup.js` | Backups, restore, reset and recovery. Plain Node, so it's fully unit-tested. |
+| `electron/main.js` | Main process: windows, IPC with an **allow-list of data calls**, dialogs, security defaults, startup recovery |
+| `electron/data-manager.js` | Startup states (setup / migration / ready), migration swap, backups, restore, recovery, backup status. Plain Node, fully unit-tested. |
 | `electron/preload.js` | The only API the screens can call (`window.cq`) |
-| `db/schema.sql` | Schema format 1. The ledger is append-only, enforced by triggers. |
-| `db/store.js` | State ↔ SQLite: `load`, `save` (full), `savePatch` (incremental), validation, `inspectBackup` |
-| `db/migrate.js` | Migration runner: backup first, one transaction each, rollback on failure, refuses newer formats. No migrations yet. |
-| `src/js/engine.js` | Reward rules. **Canonical copy**, shared with the browser demo via `npm run sync-demo`. |
-| `src/js/persistence.js` | Builds incremental save patches in the renderer |
-| `src/` (other) | Screens, demo data, art, styles |
-| `tests/` | Unit tests; `journeys/` holds end-to-end journeys; `fixtures/` holds a v0.1.0 database and the baseline engine's output |
+| `db/schema-v2.sql` | **Format 2** schema, with triggers enforcing: blank section name only for a single class, enrollments stay in their year, new results only for the current roster, append-only ledger and history |
+| `db/workspace.js` | **Trusted data layer.** Idempotent requests, transactions, per-year reward calculation, read models for the screens. No call accepts XP, gold or ledger rows. |
+| `db/migrate-v1.js` | 0.1 → 2 migration: preview, staged build from a temporary copy, verification. Original values preserved and never recalculated. |
+| `db/store.js`, `db/schema.sql`, `db/migrate.js` | Format 1 (0.1) reader and its migration runner, used to read old data and backups |
+| `src/js/engine.js` | Reward rules (rules version 1). It now evolves separately from the frozen browser demo. |
+| `src/` (other) | Screens (read-only views; every change goes through the data layer), art, styles |
+| `tests/` | Unit tests; `journeys/` holds end-to-end journeys; `fixtures/` holds a v0.1.0 database, the baseline engine output and the demo class (**test-only**) |
 | `bench/` | Synthetic school generator and benchmark |
-| `build/icon.png` | App icon, rendered from the character art |
 
 ### Technical choices
 
-- **Electron 45** with Node's built-in **`node:sqlite`**, so there are no native modules to compile or rebuild.
-- **Saving.** Routine saves are **incremental**: one draft, one assessment's results, the new ledger rows.
-  - The store validates every payload and rejects malformed data.
-  - Full saves are used only to seed or reset the demo class.
-  - Ledger and achievement rows are insert-only.
-- **Reward recalculation** covers only the pupils a save affects (`Engine.scopeFor`). Tests prove the result is identical to a full recalculation, and to the v0.1.0 engine.
-- **Projector window:** a second window that goes full screen automatically on a second display. When one window saves, the other reloads; draft autosaves don't trigger this.
-- Fonts (Fredoka, Nunito; OFL) are bundled via `@fontsource`, so the app needs no internet.
+- **Electron 45** with Node's built-in **`node:sqlite`**: no native modules.
+- **One database per Windows account = one teacher workspace.** Progression is per **academic year and pupil**: all subjects add up to one level, with per-subject XP kept on every reward row.
+- **The main process owns every write.** The screens send requests (`saveResults`, `createAssessment`, …), each with a `requestId`.
+  - Each request runs in one transaction.
+  - A repeated `requestId` returns the stored result, so it never applies twice.
+  - Rewards are calculated by the engine for one year, limited to the affected pupils.
+- **Reward IDs** are random time-ordered IDs (UUIDv7), so they never collide across years.
+- **Completed years refuse changes in the data layer.** Year completion and reopening arrive in M4.
+- **History never changes:** ledger, achievements, `result_events`, `year_events` and `audit_events` are append-only (database triggers).
+- **Browser demo frozen** (repo root). Its files are pinned by hash in `tests/shared-code.test.js`. The desktop app ships **no demo content**; the demo class is a test fixture only.
 
 ### Security
 
 - **Renderer:** windows use `contextIsolation`, `sandbox` and no Node integration, with a strict CSP and no network access (`connect-src 'none'`).
 - **Navigation:** external navigation, pop-ups and webviews are blocked, and all permission requests are denied.
 - **IPC:** handlers answer only the app's own top-level page.
+  - Data calls are restricted to an allow-list.
+  - File paths for restore and export come only from the main process's dialogs.
 - **Electron fuses** (packaged build):
   - RunAsNode, `NODE_OPTIONS` and `--inspect` are off.
   - Embedded asar integrity and app-only-from-asar are on.
-- **Test-only dialog seam:** journey tests answer native dialogs from a JSON file. It works only in **unpackaged** runs with `CQ_TEST_AUTOMATION=1`.
-- **Not encrypted:** the database and backups rely on the Windows account (and BitLocker). Teacher profiles in later phases won't be a security boundary either. See `../docs/data-model-v2.md` §6.
+- **Test-only dialog seam:** works only in **unpackaged** runs with `CQ_TEST_AUTOMATION=1`.
+- **Not encrypted:** anyone with access to this Windows account, an administrator account, the disk, or a backup file can read pupil names and scores. Windows file permissions keep other *standard* users out, but **that is not encryption**. A Windows password and BitLocker or Device Encryption are recommended.
 
 ## Where data lives
 
 | What | Location |
 |---|---|
-| Database | `%APPDATA%\Classroom Quest\classroom-quest.db` |
-| Automatic backups | `%APPDATA%\Classroom Quest\backups\` |
+| Workspace database (format 2) | `%APPDATA%\Classroom Quest\classroom-quest.db` |
+| The 0.1 file after migration or fresh start | `%APPDATA%\Classroom Quest\classroom-quest.v1-original-<time>.db` |
+| Automatic and safety backups | `%APPDATA%\Classroom Quest\backups\` |
 | App files | `%LOCALAPPDATA%\Programs\classroom-quest\` |
 
 ## Backups
 
-- **Back up now…** saves a single `.cqbackup` file (an SQLite copy made with `VACUUM INTO`) wherever the teacher chooses, e.g. a USB stick or OneDrive folder.
-- **Automatic daily backup:** made on start, hourly while the app is open, and on exit, once per day. The last 14 are kept, on the same laptop.
-- **Restore** checks that the file really is a Classroom Quest backup and asks for confirmation. It saves a safety copy of the current data first, so a restore can be undone.
-- A reminder appears on the dashboard and Data & Backup screen when there has been no file backup for 7 days.
+- **Back up now…** saves one `.cqbackup` file with the whole workspace wherever you choose (USB, another drive).
+  - The app records where it went.
+  - It shows whether the file can still be found ("can't confirm" when the drive isn't connected).
+- **Automatic daily backups:** made once a day (at start, hourly while open, on exit, and right after setup or migration). **The last 14 are kept, on this computer.** They protect against mistakes, not against losing the computer, and the app says so. Failures are shown on Data & Backup.
+- **Restore:**
+  - The backup is validated first, and you see what's inside: teacher, years, classes, pupils, newest activity.
+  - **An extra confirmation** is required if it's older than your current data.
+  - A safety copy of the current data is made first.
+  - Restore always replaces the workspace and never merges.
+  - If the restored file can't be opened, the previous data is put back.
+- **0.1 backups** can be restored; they then go through the migration review.
+- **Startup recovery:** if the database can't be read, the latest daily backup is offered, and the unreadable file is kept.
 
-## Verified (Phase A, version 0.1.1)
+## Verified (0.2.0-alpha.1)
 
-- **Unit tests:** 45 pass, 0 fail. 13 more are pending (`test.todo`): the requirements recorded for later phases.
-- **Browser demo tests:** 10/10.
-- **Journey tests:** 6/6 on the real app and the real demo:
-  - Keyboard entry, validation, paste, absent and excused handling.
-  - No duplicate rewards on re-save; corrections; make-up assessments; persistence across restarts.
-  - Projector window; backup → change → restore through the UI; invalid backup refused.
-  - The renderer can't use Node or navigate away.
-  - All browser-demo screens; the packaged build.
-
-  One journey failed intermittently once in 11 runs (a focus wait); it didn't reproduce in 8 repeated runs, and it now logs diagnostics if it fails.
-- **Backups:** backup files written by **v0.1.0** restore into this version (tested with a committed fixture).
-- **Not covered by automation:** clicking the real Windows Save/Open dialogs. The journeys answer them through the test seam, so the file logic behind them is tested but the dialogs themselves aren't.
+- **Unit tests:** 74 pass, 0 fail. 13 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
+- **Browser demo tests:** 10/10. The demo files are pinned and unchanged.
+- **Journey tests:** 8/8 on the real app, the real demo and the packaged build:
+  - fresh install (empty workspace, setup through the form, keyboard entry, validation, paste, absent and excused, re-save without duplicates, correction, restart persistence)
+  - 0.1 upgrade via the review screen (legacy label offered, XP preserved, make-up)
+  - "Start fresh"
+  - projector (no raw scores)
+  - backup → change → restore with the older-backup confirmation; invalid file refused
+  - renderer security (no Node, allow-listed calls only, navigation blocked)
+  - browser demo
+  - packaged app starting empty
+- **Packaged archive** checked to contain no demo pupils or seed code.
+- **Score-entry focus defect** (the Phase A QA item): fixed. See the git log for the 20-run verification.
+- **Not covered by automation:** clicking the real Windows Save/Open dialogs (the journeys answer them through the test seam), and restoring on a second Windows profile (an M7 manual check).
 
 ## Recovering a previous version
 
-- **Code:** `git checkout v0.1.0-baseline` restores the exact delivered prototype and app. `main` points to the same commit; Phase A work is on `phase-a-foundations`.
-- **Installer:** `dist/` isn't in git, so **keep a copy of `Classroom Quest Setup 0.1.0.exe`**. Reinstalling it over 0.1.1 keeps the data folder. Both versions use database format 1, so either opens the other's data.
-- **Data:** git doesn't contain any class data. Use **Data & Backup → Back up now** before upgrading, and keep the `.cqbackup` file. The daily backups are in `%APPDATA%\Classroom Quest\backups\`.
+- **Code:**
+  - `git checkout v0.1.0-baseline` is the original delivery.
+  - `main` is Phase A (0.1.1).
+  - Phase B work is on `phase-b-m1`.
+- **Installers:** `dist/` isn't in git, so **keep the 0.1.1 installer**.
+  - 0.1.1 can't open format 2 data; it refuses with "newer version" and doesn't damage it.
+  - To go back after migrating: reinstall 0.1.1 and restore `backups\before-migration-v1-*.cqbackup`.
+- **Data:** use **Data & Backup → Back up now** before upgrading, and keep the file.
 
-## Known limitations / next phases
+## Known limitations
 
-- **Unsigned installer:** SmartScreen warns on first run. A code-signing certificate removes this.
-- **No auto-update yet:** new versions mean running a new installer. Data is kept across updates.
-- **Phase B:** real class and pupil setup (create, import, archive) to replace the demo class. See `../docs/data-model-v2.md`.
-- **Not encrypted:** the database relies on the laptop's Windows login, and BitLocker if enabled. File encryption is planned before wider rollout.
-- **Single machine, single teacher:** moving to a new laptop works by backup → restore.
-- **Uninstall leaves data in place:** class data and backups stay in AppData after uninstalling, to protect against accidental loss.
+- **Single class in the UI:** setup creates one class. Managing several years, grades, sections and subjects comes in **M2**; the database already supports it.
+- **No year completion or carry-over yet** (M4), and no CSV pupil lists yet (M5).
+- **Unsigned installer, no auto-update.**
+- **Not encrypted** (see Security).
+- **Uninstalling keeps data** in AppData, to protect against accidental loss.

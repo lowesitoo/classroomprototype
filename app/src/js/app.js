@@ -1,67 +1,43 @@
 /*
  * Screens + hash router. Every screen is a pair of functions:
  *   html(route) -> string     mount(route) -> wires events (optional)
- * All data lives in `state` (in memory, mirrored to localStorage).
+ * `state` is a read-only view of the current class, loaded from the main process
+ * (db/workspace.js getClassView). Every change goes through host.call(...): the main
+ * process validates it, writes it and calculates rewards. The screens never write data.
  */
 (function () {
   'use strict';
-  const E = window.Engine, A = window.Art, D = window.Data;
-  const STORE_KEY = 'classroom-quest-demo-v1';
+  const E = window.Engine, A = window.Art;
   const ACH = Object.fromEntries(E.ACHIEVEMENTS.map((a) => [a.id, a]));
   const STAGE_LEVELS = E.STAGES.map((s) => s.minLevel);
 
   const IS_DISPLAY_WINDOW = new URLSearchParams(location.search).get('window') === 'display';
 
   let state = null;
+  let startup = null; // { state: 'setup' | 'migration' | 'ready' }
   let cleanups = [];
 
-  // ---- persistence ------------------------------------------------------------
-  // In the desktop app, window.cq (electron/preload.js) saves to the local SQLite file.
-  // Opened in a plain browser (for development), it falls back to localStorage.
-  const browserHost = {
-    desktop: false,
-    load: async () => {
-      try { const s = JSON.parse(localStorage.getItem(STORE_KEY)); return s && s.version === 1 ? s : null; } catch (e) { return null; }
-    },
-    save: async (s) => { try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch (e) { /* in-memory only */ } return true; },
-    resetDemo: async () => confirm('Reset the demo? All saved scores and rewards will be discarded.'),
-  };
-  const host = window.cq || browserHost;
+  // ---- main-process bridge (electron/preload.js) -------------------------------------
+  const host = window.cq;
+  const newRequestId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'r-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 
-  // Routine saves send only what changed (js/persistence.js); new ledger rows and
-  // save reports are appended automatically.
-  const tracker = window.Persistence.createTracker();
-  function markSaved() { tracker.markSaved(state); }
+  /** Call the data layer; shows a message and rethrows if it refuses. */
+  async function call(method, args) {
+    try {
+      return await host.call(method, args || {});
+    } catch (e) {
+      toast(cleanError(e));
+      throw e;
+    }
+  }
+  function cleanError(e) { return String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
 
-  /**
-   * Save changes. spec: { students:[…], assessments:[…], results:[assessmentId…], kv:[key…], quiet }
-   * quiet = don't make other windows reload (draft autosave).
-   */
-  function persist(spec) {
-    if (!host.savePatch) return host.save(state).catch((e) => toast('Could not save to this computer: ' + e.message));
-    const { patch, previous } = tracker.build(state, spec);
-    return host.savePatch(patch).catch((e) => {
-      tracker.rewind(previous); // re-sent next time; ledger and achievement inserts are idempotent
-      toast('Could not save to this computer: ' + e.message);
-    });
-  }
-  async function resetDemo() {
-    if (!(await host.resetDemo())) return;
-    state = D.buildSeedState();
-    await host.save(state);
-    markSaved();
-    location.hash = '#/dashboard';
-    render();
-    toast('Demo data reset');
-  }
   async function exportBackup() {
     const r = await host.exportBackup();
-    if (r.ok) { toast('Backup saved'); render({ keepScroll: true }); }
+    if (r.ok) { toast('Backup saved'); await refreshBackupInfo(); render({ keepScroll: true }); }
   }
   async function reloadFromHost() {
-    state = await host.load();
-    if (!state) { state = D.buildSeedState(); await host.save(state); }
-    markSaved();
+    state = await host.call('getClassView', {});
   }
 
   // ---- helpers ----------------------------------------------------------------
@@ -70,7 +46,8 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt = (n) => Number(n).toLocaleString('en-US');
   const signed = (n) => (n > 0 ? '+' : n < 0 ? '−' : '±') + fmt(Math.abs(n));
-  const student = (id) => state.students.find((s) => s.id === id);
+  // Pupils who moved class or left keep appearing in history; look them up too.
+  const student = (id) => state.students.find((s) => s.id === id) || (state.otherPupils || []).find((s) => s.id === id);
   const assessment = (id) => state.assessments.find((a) => a.id === id);
   const summary = (sid) => E.studentSummary(state, sid);
   const isCarry = (e) => e.key.startsWith('carry:');
@@ -337,16 +314,23 @@
   function maxError(draft) { return !(draft.max > 0) || !Number.isInteger(draft.max) ? 'Max score must be a whole number above 0' : null; }
 
   const scores = {
+    empty() {
+      this.aId = null;
+      return `${pageHead('Quick Score Entry', 'One grid for the whole class. Type a score, press <kbd>Enter</kbd> to move down.')}
+      <section class="card"><h3>No assessments yet</h3><p class="muted">Create your first assessment for ${esc(state.classInfo.name)}.
+      Each assessment belongs to one subject.</p></section>
+      ${quickNewForm(true)}`;
+    },
     html(route) {
       const pendingFirst = state.assessments.filter((x) => !x.finalized);
-      const aId = route.query.get('a') || (pendingFirst[0] || state.assessments[state.assessments.length - 1]).id;
-      const a = assessment(aId) || pendingFirst[0];
+      const fallback = pendingFirst[0] || state.assessments[state.assessments.length - 1];
+      const a = assessment(route.query.get('a')) || fallback;
+      if (!a) return this.empty();
       this.aId = a.id;
       const draft = getDraft(a);
       const statuses = a.kind === 'activity' ? E.ACTIVITY_STATUSES : E.SCORE_STATUSES;
       const opts = (list) => list.map((x) => `<option value="${x.id}" ${x.id === a.id ? 'selected' : ''}>${esc(x.title)}${x.finalized ? '' : ' — new'}</option>`).join('');
       const saved = state.assessments.filter((x) => x.finalized).sort(E.byDate).reverse();
-      const hasDemo = !!state.demoScores[a.id] && !a.finalized;
       const showNew = route.query.get('new') === '1';
 
       return `
@@ -359,23 +343,11 @@
         ${a.kind === 'activity' ? `<div class="field"><label>Type</label><div class="static">Completion · +${E.RULES.activityXp} XP each</div></div>`
           : `<div class="field"><label for="max-in">Max score</label><input id="max-in" type="number" min="1" step="1" value="${draft.max}" ${a.finalized ? 'disabled title="Locked after saving to keep past rewards comparable"' : ''}><div class="err" id="max-err"></div></div>`}
         <div class="field actions">
-          ${hasDemo ? '<button class="btn btn-ghost btn-sm" id="fill-demo" type="button">Fill demo scores</button>' : ''}
           <button class="btn btn-ghost btn-sm" id="new-toggle" type="button">+ Quick assessment</button>
         </div>
       </section>
 
-      <form class="card quick-new ${showNew ? '' : 'hidden'}" id="quick-new">
-        <h3>New quick assessment</h3>
-        <div class="row">
-          <div class="field grow"><label for="qn-title">Title</label><input id="qn-title" required placeholder="e.g. Filipino Quiz 2 · Pandiwa"></div>
-          <div class="field"><label for="qn-subj">Subject</label><select id="qn-subj"><option>Math</option><option>English</option><option>Science</option><option>Filipino</option></select></div>
-          <div class="field"><label for="qn-cat">Category</label><input id="qn-cat" value="Quiz" required></div>
-          <div class="field"><label for="qn-kind">Type</label><select id="qn-kind"><option value="score">Scored</option><option value="activity">Completion</option></select></div>
-          <div class="field"><label for="qn-max">Max</label><input id="qn-max" type="number" min="1" value="20"></div>
-          <div class="field actions"><button class="btn btn-primary btn-sm" type="submit">Create</button></div>
-        </div>
-        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.</p>
-      </form>
+      ${quickNewForm(showNew)}
 
       ${a.finalized ? `<div class="notice">${icon('shield')} <div><strong>Correction mode.</strong> These results were already rewarded. Saving recalculates and posts only the <em>difference</em> to the ledger — rewards are never granted twice.</div></div>` : ''}
 
@@ -405,13 +377,17 @@
     },
 
     mount() {
+      if (!this.aId || !assessment(this.aId)) { bindQuickNew(); return; }
       const a = assessment(this.aId);
       let draft = getDraft(a);
       const saved = a.finalized ? savedRewards(a) : {};
       const table = $('#entry-table');
       const rows = $$('tbody tr', table);
 
-      function store() { draft.dirty = true; state.drafts[a.id] = draft; persist({ kv: ['drafts'], quiet: true }); }
+      function store() {
+        draft.dirty = true; state.drafts[a.id] = draft;
+        host.call('saveDraft', { assessmentId: a.id, draft }).catch((e) => toast('Draft not saved: ' + cleanError(e)));
+      }
 
       function paint() {
         const per = previewTargets(a, draft);
@@ -527,29 +503,14 @@
       if (maxIn) maxIn.addEventListener('input', () => { draft.max = Number(maxIn.value); store(); paint(); });
 
       $('#as-select').addEventListener('change', (ev) => { location.hash = '#/scores?a=' + ev.target.value; });
-      $('#new-toggle').addEventListener('click', () => { $('#quick-new').classList.toggle('hidden'); $('#qn-title').focus(); });
-      $('#quick-new').addEventListener('submit', (ev) => {
-        ev.preventDefault();
-        const kind = $('#qn-kind').value;
-        const max = Number($('#qn-max').value);
-        if (kind === 'score' && !(max > 0 && Number.isInteger(max))) { toast('Max score must be a whole number above 0'); return; }
-        const id = 'q' + Date.now().toString(36);
-        const created = { id, title: $('#qn-title').value.trim(), subject: $('#qn-subj').value, category: $('#qn-cat').value.trim() || 'Quiz',
-          kind, max: kind === 'score' ? max : undefined, date: new Date().toISOString().slice(0, 10), finalized: false, pending: true };
-        state.assessments.push(created);
-        persist({ assessments: [created] });
-        location.hash = '#/scores?a=' + id;
-      });
-      const fill = $('#fill-demo');
-      if (fill) fill.addEventListener('click', () => {
-        const demo = state.demoScores[a.id];
-        for (const sid of Object.keys(demo)) draft.rows[sid] = { status: demo[sid].status, raw: demo[sid].score != null ? String(demo[sid].score) : '' };
-        store(); paint();
-        toast('Demo scores filled — review, then save');
-      });
-      $('#save-btn').addEventListener('click', () => {
-        const batch = saveResults(a, draft);
-        location.hash = '#/rewards/' + batch.id;
+      bindQuickNew();
+      const saveBtn = $('#save-btn');
+      saveBtn.addEventListener('click', async () => {
+        saveBtn.disabled = true; // prevents double submission; the request id also makes repeats harmless
+        try {
+          const r = await saveResults(a, draft);
+          location.hash = '#/rewards/' + r.reportId;
+        } catch (e) { saveBtn.disabled = false; }
       });
 
       paint();
@@ -559,25 +520,47 @@
     },
   };
 
-  /** Commit a draft to results and run the reward engine. */
-  function saveResults(a, draft) {
+  /** Send the grid to the main process, which validates it, saves it and calculates rewards. */
+  async function saveResults(a, draft) {
     a = assessment(a.id); // state may have been reloaded since the screen opened
-    const wasFinal = a.finalized;
     const { results, blank } = draftResults(a, draft);
-    const previousSids = Object.keys(state.results[a.id] || {});
-    state.results[a.id] = results;
-    a.finalized = true;
-    a.pending = false;
-    if (a.kind === 'score') a.max = draft.max;
-    // Only pupils with a result in this assessment (now or before) can be affected.
-    const batch = E.reconcile(state, { label: a.title, assessmentId: a.id }, E.scopeFor(state, a.id, previousSids));
-    batch.live = true;
-    batch.mode = !wasFinal ? 'first' : batch.entries.length ? 'correction' : 'resave';
-    batch.blank = blank;
-    state.lastBatchId = batch.id;
-    delete state.drafts[a.id];
-    persist({ assessments: [a], results: [a.id], kv: ['peak', 'lastBatchId', 'drafts'] });
-    return batch;
+    const r = await call('saveResults', { requestId: newRequestId(), assessmentId: a.id, results, blank,
+      max: a.kind === 'score' && !a.finalized ? draft.max : undefined });
+    await reloadFromHost();
+    return r;
+  }
+  function quickNewForm(show) {
+    return `
+      <form class="card quick-new ${show ? '' : 'hidden'}" id="quick-new">
+        <h3>New quick assessment</h3>
+        <div class="row">
+          <div class="field grow"><label for="qn-title">Title</label><input id="qn-title" required placeholder="e.g. Filipino Quiz 2 · Pandiwa"></div>
+          <div class="field"><label for="qn-subj">Subject</label><select id="qn-subj">${subjectOptions()}</select></div>
+          <div class="field"><label for="qn-cat">Category</label><input id="qn-cat" value="Quiz" required></div>
+          <div class="field"><label for="qn-kind">Type</label><select id="qn-kind"><option value="score">Scored</option><option value="activity">Completion</option></select></div>
+          <div class="field"><label for="qn-max">Max</label><input id="qn-max" type="number" min="1" value="20"></div>
+          <div class="field actions"><button class="btn btn-primary btn-sm" type="submit">Create</button></div>
+        </div>
+        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.</p>
+      </form>`;
+  }
+  function subjectOptions() {
+    return (state.context.subjects || []).map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  }
+  /** "+ Quick assessment" form (shared by the grid and the empty state). */
+  function bindQuickNew() {
+    const toggle = $('#new-toggle');
+    if (toggle) toggle.addEventListener('click', () => { $('#quick-new').classList.toggle('hidden'); $('#qn-title').focus(); });
+    $('#quick-new').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const kind = $('#qn-kind').value;
+      const max = Number($('#qn-max').value);
+      if (kind === 'score' && !(max > 0 && Number.isInteger(max))) { toast('Max score must be a whole number above 0'); return; }
+      const r = await call('createAssessment', { requestId: newRequestId(), subjectId: $('#qn-subj').value, title: $('#qn-title').value.trim(),
+        category: $('#qn-cat').value.trim() || 'Quiz', kind, max: kind === 'score' ? max : undefined });
+      await reloadFromHost();
+      location.hash = '#/scores?a=' + r.id;
+    });
   }
 
   // =============================================================================
@@ -588,7 +571,8 @@
       const live = state.batches.filter((b) => b.live);
       const batch = state.batches.find((b) => b.id === route.arg) || live[live.length - 1];
       if (!batch) return this.empty();
-      const a = assessment(batch.assessmentId);
+      // The assessment may belong to another class of this year, or be archived.
+      const a = assessment(batch.assessmentId) || { id: batch.assessmentId, kind: 'score', title: batch.label };
       const entries = state.ledger.filter((e) => e.batch === batch.id);
       const byStudent = {};
       entries.forEach((e) => (byStudent[e.sid] = byStudent[e.sid] || []).push(e));
@@ -675,35 +659,27 @@
           ${pipeStep(1, 'Scores', '✎', 'teacher saves', 'quill')}${pipeStep(2, 'XP & gold', '◆', 'formula', 'gem')}${pipeStep(3, 'Growth', '↑', 'bonuses', 'up')}
           ${pipeStep(4, 'Badges', '⬢', 'one-time', 'badge')}${pipeStep(5, 'Levels', 'Lv', 'thresholds', 'shield')}${pipeStep(6, 'New looks', '✦', 'unlocks', 'spark')}
         </div>
-        <h2>No results saved in this session yet</h2>
-        <p class="muted">Save Math Quiz 4 to watch the engine award XP, detect improvements, unlock badges, and level pupils up.</p>
+        <h2>No results saved yet</h2>
+        <p class="muted">When you save an assessment's scores, this page shows exactly which XP, gold, badges and level-ups were awarded, and why.</p>
         <div class="row center">
-          <button class="btn btn-primary btn-lg" id="run-demo" type="button">Run the demo save</button>
-          <a class="btn btn-ghost btn-lg" href="#/scores?a=mq4">Enter the scores myself</a>
+          <a class="btn btn-primary btn-lg" href="#/scores">Enter scores</a>
         </div>
       </section>
       ${rulesCard()}`;
     },
 
     mount(route) {
-      const run = $('#run-demo');
-      if (run) run.addEventListener('click', () => {
-        const a = assessment('mq4');
-        const draft = getDraft(a);
-        const demo = state.demoScores.mq4;
-        for (const sid of Object.keys(demo)) draft.rows[sid] = { status: demo[sid].status, raw: String(demo[sid].score) };
-        const b = saveResults(a, draft);
-        location.hash = '#/rewards/' + b.id;
-      });
       const resave = $('#resave');
-      if (resave) resave.addEventListener('click', () => {
+      if (resave) resave.addEventListener('click', async () => {
+        resave.disabled = true;
         const live = state.batches.filter((b) => b.live);
         const cur = state.batches.find((b) => b.id === route.arg) || live[live.length - 1];
         const a = assessment(cur.assessmentId);
-        const draft = getDraft(a);
-        const b = saveResults(a, draft);
-        location.hash = '#/rewards/' + b.id;
-        toast(b.entries.length ? 'Saved' : 'No duplicate rewards granted');
+        try {
+          const r = await saveResults(a, getDraft(a));
+          location.hash = '#/rewards/' + r.reportId;
+          toast(r.mode === 'resave' ? 'No duplicate rewards granted' : 'Saved');
+        } catch (e) { resave.disabled = false; }
       });
       const sel = $('#batch-select');
       if (sel) sel.addEventListener('change', () => { location.hash = '#/rewards/' + sel.value; });
@@ -829,7 +805,8 @@
         cleanups.push(() => document.removeEventListener('keydown', onKey));
         $('#arch-select').addEventListener('change', (ev) => {
           student(route.arg).archetype = ev.target.value;
-          persist({ students: [student(route.arg)] }); render();
+          call('savePupil', { requestId: newRequestId(), pupil: { id: route.arg, archetype: ev.target.value } })
+            .then(reloadFromHost).then(() => render()).catch(() => {});
         });
         $('.modal-close').focus();
       }
@@ -942,8 +919,9 @@
 
     mount() {
       const opt = state.display;
-      $('#dc-lb').addEventListener('click', () => { opt.leaderboard = !opt.leaderboard; persist({ kv: ['display'] }); render(); });
-      $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; persist({ kv: ['display'] }); render(); });
+      const saveDisplay = () => call('saveDisplaySettings', { display: { leaderboard: opt.leaderboard, names: opt.names } }).catch(() => {});
+      $('#dc-lb').addEventListener('click', () => { opt.leaderboard = !opt.leaderboard; saveDisplay(); render(); });
+      $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; saveDisplay(); render(); });
       $('#dc-fs').addEventListener('click', () => {
         if (document.fullscreenElement) document.exitFullscreen();
         else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('Full screen not available here — try F11'));
@@ -967,7 +945,7 @@
       state.celebrated = state.celebrated || {};
       if (last && !state.celebrated[last.id] && (last.levelUps.length || last.achievements.length)) {
         state.celebrated[last.id] = true;
-        persist({ kv: ['celebrated'] });
+        call('saveDisplaySettings', { celebratedReportId: last.id }).catch(() => {});
         setTimeout(() => this.celebrate(false), 400);
       }
     },
@@ -1036,80 +1014,99 @@
   // =============================================================================
   let backupInfo = null;
   async function refreshBackupInfo() {
-    if (!host.backupInfo) return;
-    backupInfo = await host.backupInfo();
+    if (!host || !host.backupStatus || !startup || startup.state !== 'ready') return;
+    backupInfo = await host.backupStatus();
     paintBackupStatus();
   }
   function daysSince(iso) { return iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : null; }
-  function backupDue() { return host.desktop && backupInfo && (backupInfo.lastExportAt == null || daysSince(backupInfo.lastExportAt) >= 7); }
-  function lastBackupText() {
-    if (!backupInfo) return '';
-    const d = daysSince(backupInfo.lastExportAt);
+  function ago(iso) {
+    const d = daysSince(iso);
     return d == null ? 'never' : d === 0 ? 'today' : d === 1 ? 'yesterday' : d + ' days ago';
   }
+  /** Backup warnings. Automatic backups live on this computer; only an external copy survives losing it. */
+  function backupWarnings() {
+    const b = backupInfo;
+    if (!b) return [];
+    const w = [];
+    if (b.automatic.failures > 0) {
+      w.push({ level: b.automatic.failures >= 2 ? 'bad' : 'warn',
+        text: `The automatic backup failed${b.automatic.failures > 1 ? ' ' + b.automatic.failures + ' times in a row' : ''}: ${b.automatic.lastError || 'unknown error'}.` });
+    }
+    if (b.newestActivity && (!b.automatic.lastAt || daysSince(b.automatic.lastAt) >= 2)) w.push({ level: 'warn', text: 'There is no recent automatic backup on this computer.' });
+    if (!b.external) w.push({ level: 'warn', text: 'There is no external backup yet. Automatic backups are on this computer only and do not protect against losing or breaking it.' });
+    else if (b.newestActivity && b.newestActivity > b.external.at && daysSince(b.external.at) >= 7) w.push({ level: 'warn', text: `Your last external backup is from ${ago(b.external.at)} and there are newer changes.` });
+    return w;
+  }
+  function backupDue() { return backupWarnings().length > 0; }
+  function lastBackupText() { return backupInfo && backupInfo.external ? ago(backupInfo.external.at) : 'never'; }
   function paintBackupStatus() {
     const el = $('#backup-status');
-    if (!el || !host.desktop) return;
-    el.innerHTML = `<p class="${backupDue() ? 'warn' : ''}">Last backup: <strong>${lastBackupText()}</strong></p>
+    if (!el || !backupInfo) return;
+    const w = backupWarnings();
+    el.innerHTML = `<p>Automatic (this computer): <strong>${ago(backupInfo.automatic.lastAt)}</strong></p>
+      <p class="${w.length ? 'warn' : ''}">External backup: <strong>${lastBackupText()}</strong></p>
       <button type="button" class="btn btn-sm btn-dark" id="side-backup">Back up now</button>`;
     $('#side-backup').addEventListener('click', exportBackup);
   }
   function fmtSize(n) { return n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB'; }
-  function fmtWhen(iso) { return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+  function fmtWhen(iso) { return iso ? new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'; }
 
   const data = {
     html() {
-      if (!host.desktop) {
-        return `${pageHead('Data &amp; Backup', 'Available in the Windows app.')}
-          <section class="card"><p>This copy is running in a web browser, so data is kept in browser storage only.</p>
-          <button type="button" class="btn btn-ghost" id="reset-demo">Reset demo data</button></section>`;
-      }
-      const b = backupInfo || { auto: [], safety: [] };
+      const b = backupInfo || { auto: [], safety: [], automatic: {}, external: null };
       const restoreRow = (x, label) => `<li><span><strong>${esc(label)}</strong><span class="muted small block">${fmtWhen(x.at)} · ${fmtSize(x.size)}</span></span>
         <button type="button" class="btn btn-ghost btn-sm" data-restore="${esc(x.name)}">Restore</button></li>`;
+      const ext = b.external;
+      const extNote = ext ? (ext.confirmed ? 'File found at this location.' : "Drive or folder not available right now; can't confirm the file still exists.") : '';
       return `
-      ${pageHead('Data &amp; Backup', 'Your class data is stored only on this computer. Nothing is sent to the internet.')}
-      ${backupDue() ? `<div class="notice warn">${icon('shield')}<div><strong>Time for a backup.</strong> Last backup to a file: ${lastBackupText()}. Save one to a USB stick or a synced folder (OneDrive / Google Drive) so a lost or broken laptop doesn't lose your class.</div></div>` : ''}
+      ${pageHead('Data &amp; Backup', 'Your classroom data is stored only on this computer. Nothing is sent to the internet.')}
+      ${backupWarnings().map((w) => `<div class="notice ${w.level === 'bad' ? 'bad' : 'warn'}">${icon('shield')}<div>${esc(w.text)}</div></div>`).join('')}
       <div class="grid-2">
         <section class="card">
-          <h3>${icon('shield')} Back up your class</h3>
-          <p>A backup is a single <code>.cqbackup</code> file containing every pupil, score and reward. Keep it somewhere other than this laptop.</p>
-          <p class="muted small">Last backup to a file: <strong>${lastBackupText()}</strong>${b.lastExportPath ? `<br>${esc(b.lastExportPath)}` : ''}</p>
+          <h3>${icon('shield')} External backup (USB or another location)</h3>
+          <p>A backup is a single <code>.cqbackup</code> file with your whole workspace: every year, class, pupil, score and reward. <strong>Keep it somewhere other than this computer.</strong></p>
+          <p class="muted small">Last external backup: <strong>${ext ? fmtWhen(ext.at) : 'never'}</strong>${ext ? `<br>${esc(ext.path)}<br>${esc(extNote)}` : ''}</p>
           <div class="row"><button type="button" class="btn btn-primary" id="do-export">Back up now…</button>
           <button type="button" class="btn btn-ghost" id="do-restore">Restore from a backup file…</button></div>
-          <p class="muted small">Restoring replaces the current data. A safety copy of the current data is made first, so a restore can be undone.</p>
+          <p class="muted small">Restoring replaces all current data (it never merges). A safety copy of the current data is made first.</p>
         </section>
         <section class="card">
           <h3>${icon('scroll')} Where the data lives</h3>
           <p class="muted small">Database file</p><p class="path">${esc(b.dbFile || '')}</p>
-          <p class="muted small">Automatic backups</p><p class="path">${esc(b.backupDir || '')}</p>
-          <button type="button" class="btn btn-ghost btn-sm" id="open-folder">Open backups folder</button>
+          <p class="muted small">Automatic backups (this computer)</p><p class="path">${esc(b.backupDir || '')}</p>
+          <div class="row"><button type="button" class="btn btn-ghost btn-sm" id="open-folder">Open backups folder</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="check-data">Check data</button></div>
+          <p class="muted small">Not encrypted: anyone with access to this Windows account, the disk, or a backup file can read pupil names and scores.</p>
         </section>
       </div>
       <section class="card">
-        <div class="card-head"><h3>${icon('scroll')} Automatic daily backups</h3><span class="muted small">One per day the app is used · last ${14} kept · stored on this computer</span></div>
+        <div class="card-head"><h3>${icon('scroll')} Automatic daily backups</h3><span class="muted small">Last ${b.automatic.kept || 14} kept · <strong>on this computer only</strong> · last: ${ago(b.automatic.lastAt)}</span></div>
         <ul class="backup-list">${b.auto.map((x) => restoreRow(x, 'Daily backup · ' + x.name.slice(5, 15))).join('') || '<li class="muted">The first automatic backup is made the next time the app starts.</li>'}</ul>
-        ${b.safety.length ? `<h4 class="muted small">Safety copies made before a restore or reset</h4><ul class="backup-list">${b.safety.map((x) => restoreRow(x, x.name.startsWith('before-reset') ? 'Before demo reset' : 'Before restore')).join('')}</ul>` : ''}
+        ${b.safety.length ? `<h4 class="muted small">Safety copies made before a restore or migration</h4><ul class="backup-list">${b.safety.map((x) => restoreRow(x, x.name.startsWith('before-migration') ? 'Before migration (0.1 data)' : 'Before restore')).join('')}</ul>` : ''}
       </section>
-      <section class="card">
-        <h3>${icon('users')} Demo class</h3>
-        <p class="muted">This Phase 1 build starts with the fictional demo class. Setting up a real class comes in Phase 2.</p>
-        <button type="button" class="btn btn-ghost" id="reset-demo">Reset to demo class…</button>
-      </section>`;
+      <div id="check-result"></div>`;
     },
     mount() {
-      $('#reset-demo').addEventListener('click', resetDemo);
-      if (!host.desktop) return;
       $('#do-export').addEventListener('click', exportBackup);
       $('#open-folder').addEventListener('click', () => host.openBackupFolder());
-      $('#do-restore').addEventListener('click', async () => { if ((await host.restoreFromFile()).ok) afterRestore(); });
+      $('#do-restore').addEventListener('click', async () => { const r = await host.restoreFromFile(); if (r.ok) afterRestore(); });
       $$('[data-restore]').forEach((btn) => btn.addEventListener('click', async () => {
-        if ((await host.restoreLocal(btn.dataset.restore)).ok) afterRestore();
+        const r = await host.restoreLocal(btn.dataset.restore);
+        if (r.ok) afterRestore();
       }));
+      $('#check-data').addEventListener('click', async () => {
+        const r = await call('checkData');
+        const list = r.ok ? '<p>No problems found.</p>'
+          : `<ul class="plain">${r.issues.map((i) => `<li>${esc(i)}</li>`).join('')}</ul><p class="muted small">Nothing was changed automatically.</p>`;
+        $('#check-result').innerHTML = `<section class="card"><h3>${icon('shield')} Data check</h3>${list}
+          <p class="muted small">${r.years.map((y) => `${esc(y.year)}: ${fmt(y.ledgerRows)} reward entries, ${fmt(y.xp)} XP, ${fmt(y.gold)} gold`).join(' · ')}</p></section>`;
+      });
       if (!backupInfo) refreshBackupInfo().then(() => render({ keepScroll: true }));
     },
   };
   async function afterRestore() {
+    startup = await host.startup();
+    if (startup.state !== 'ready') { render(); return; }
     await reloadFromHost();
     await refreshBackupInfo();
     location.hash = '#/dashboard';
@@ -1117,9 +1114,168 @@
     toast('Backup restored');
   }
 
+  // =============================================================================
+  // First start: empty workspace setup (no demo data)
+  // =============================================================================
+  function defaultYearName() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const start = d.getMonth() >= 5 ? y : y - 1; // June–May school year
+    return `AY ${start}–${start + 1}`;
+  }
+  const SUBJECT_SUGGESTIONS = ['Math', 'English', 'Science', 'Filipino', 'Araling Panlipunan', 'MAPEH', 'EsP'];
+  const setup = {
+    html() {
+      return `
+      <section class="setup">
+        <div class="setup-head">${A.character({ archetype: 'mage', skin: 2, hair: '#2e1c12', hairStyle: 2 }, 3, { size: 96 })}
+          <div><h1>Welcome to Classroom Quest</h1><p class="muted">Set up your classroom. You can add more grades, sections and subjects later.</p></div></div>
+        <div class="notice">${icon('users')}<div><strong>This workspace belongs to this Windows account.</strong> Everyone who uses this Windows account shares it. Each teacher should use their own Windows account.</div></div>
+        <form class="card" id="setup-form" novalidate>
+          <div class="row">
+            <div class="field grow"><label for="su-teacher">Your name</label><input id="su-teacher" required maxlength="80" placeholder="e.g. Ms. Reyes"></div>
+            <div class="field grow"><label for="su-school">School (optional)</label><input id="su-school" maxlength="120"></div>
+          </div>
+          <div class="row">
+            <div class="field grow"><label for="su-year">Academic year</label><input id="su-year" required maxlength="40" value="${esc(defaultYearName())}"></div>
+            <div class="field grow"><label for="su-grade">Grade</label><input id="su-grade" required maxlength="40" placeholder="e.g. Grade 4"></div>
+            <div class="field grow"><label for="su-class">Section name (optional)</label><input id="su-class" maxlength="60" placeholder="Leave blank if you have one class"></div>
+          </div>
+          <div class="field"><label for="su-subjects">Subjects you teach this class (one per line)</label>
+            <textarea id="su-subjects" rows="4" placeholder="e.g. Math 4"></textarea>
+            <div class="chips">${SUBJECT_SUGGESTIONS.map((n) => `<button type="button" class="chip-btn" data-subject="${esc(n)}">+ ${esc(n)}</button>`).join('')}</div></div>
+          <div class="field"><label for="su-pupils">Pupils (optional; one name per line, you can add or import them later)</label>
+            <textarea id="su-pupils" rows="6" placeholder="First and last name, for example&#10;Ana Santos&#10;Ben Cruz"></textarea></div>
+          <div class="err" id="su-error"></div>
+          <div class="row"><button class="btn btn-primary btn-lg" type="submit" id="su-create">Create my classroom</button>
+          <button class="btn btn-ghost btn-lg" type="button" id="su-restore">Restore from a backup instead…</button></div>
+        </form>
+      </section>`;
+    },
+    mount() {
+      const subj = $('#su-subjects');
+      $$('[data-subject]').forEach((b) => b.addEventListener('click', () => {
+        const m = /(\d+)\s*$/.exec($('#su-grade').value);
+        const name = b.dataset.subject + (m ? ' ' + m[1] : '');
+        const lines = subj.value.split('\n').map((x) => x.trim()).filter(Boolean);
+        if (!lines.includes(name)) subj.value = lines.concat(name).join('\n');
+      }));
+      $('#su-restore').addEventListener('click', async () => { const r = await host.restoreFromFile(); if (r.ok) afterRestore(); });
+      $('#setup-form').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const lines = (id) => $(id).value.split('\n').map((x) => x.trim()).filter(Boolean);
+        const btn = $('#su-create');
+        btn.disabled = true;
+        try {
+          await host.call('setupWorkspace', { requestId: newRequestId(), teacherName: $('#su-teacher').value, schoolName: $('#su-school').value,
+            yearName: $('#su-year').value, gradeName: $('#su-grade').value, className: $('#su-class').value, subjects: lines('#su-subjects'), pupils: lines('#su-pupils') });
+          startup = await host.startup();
+          await reloadFromHost();
+          await refreshBackupInfo();
+          location.hash = '#/dashboard';
+          render();
+        } catch (e) { $('#su-error').textContent = cleanError(e); btn.disabled = false; }
+      });
+    },
+  };
+
+  // =============================================================================
+  // Upgrade from 0.1: Migration Review (nothing changes until the teacher decides)
+  // =============================================================================
+  let migration = null;
+  const migrate = {
+    html() {
+      if (!migration) return '<section class="setup"><p class="muted">Reading your existing data…</p></section>';
+      if (migration.report) return this.done();
+      const p = migration.proposal;
+      const c = p.counts;
+      return `
+      <section class="setup">
+        <h1>Update your Classroom Quest data</h1>
+        <p class="muted">This computer has data from Classroom Quest 0.1. Review how it will be organised in the new version. <strong>Nothing has been changed yet</strong>, and the old file is kept either way.</p>
+        ${p.isDemo ? `<div class="notice warn">${icon('users')}<div><strong>This data is the Classroom Quest sample class (fictional pupils).</strong> We recommend starting fresh with your real class. The sample data is kept as a backup file.</div></div>` : ''}
+        <div class="grid-2">
+          <form class="card" id="mig-form">
+            <h3>${icon('scroll')} Proposed structure</h3>
+            <div class="field"><label for="mg-teacher">Teacher</label><input id="mg-teacher" value="${esc(p.teacherName)}"></div>
+            <div class="field"><label for="mg-year">Academic year</label><input id="mg-year" value="${esc(p.yearName)}"><span class="muted small">${esc(p.yearReason)}</span></div>
+            <div class="field"><label for="mg-grade">Grade</label><input id="mg-grade" value="${esc(p.gradeName)}"><span class="muted small">From the old class name "${esc(p.legacyLabel)}".</span></div>
+            <div class="field"><label for="mg-class">Section name (optional)</label><input id="mg-class" value="" placeholder="Blank">
+              ${p.suggestedClassName ? `<button type="button" class="btn btn-ghost btn-sm" id="mg-use-label">Use "${esc(p.suggestedClassName)}" as the section name</button>` : ''}</div>
+            <h4>Subjects</h4>
+            ${p.subjects.map((s, i) => `<div class="field"><label for="mg-s${i}">"${esc(s.legacy)}" becomes</label><input id="mg-s${i}" data-legacy="${esc(s.legacy)}" value="${esc(s.name)}"></div>`).join('')}
+          </form>
+          <section class="card">
+            <h3>${icon('gem')} What will be moved</h3>
+            <ul class="plain">
+              <li>${c.pupils} pupils · ${c.assessments} assessments · ${c.results} results</li>
+              <li>${c.ledger} reward entries · ${fmt(p.totals.xp)} XP · ${fmt(p.totals.gold)} gold (kept exactly, never recalculated)</li>
+              <li>${c.achievements} badges · ${c.drafts} unsaved score drafts</li>
+            </ul>
+            <h4>Please review</h4>
+            <ul class="plain">${p.issues.map((i) => `<li>${esc(i)}</li>`).join('') || '<li>Nothing to review.</li>'}</ul>
+            <div class="err" id="mg-error"></div>
+            <div class="row">
+              <button type="button" class="btn ${p.isDemo ? 'btn-primary' : 'btn-ghost'}" id="mg-fresh">Start fresh instead</button>
+              <button type="button" class="btn ${p.isDemo ? 'btn-ghost' : 'btn-primary'}" id="mg-go">Migrate this data</button>
+              <button type="button" class="btn btn-ghost" id="mg-later">Not now (quit)</button>
+            </div>
+            <p class="muted small">Either way, a backup of the old file is made first and the original file is kept.</p>
+          </section>
+        </div>
+      </section>`;
+    },
+    done() {
+      const r = migration.report;
+      return `<section class="setup"><h1>Your data has been updated</h1>
+        <section class="card"><h3>${icon('shield')} Migration summary</h3>
+        <ul class="plain">${Object.entries(r.counts).map(([k, v]) => `<li>${esc(k)}: ${v.before} → ${v.after}</li>`).join('')}
+        <li>XP ${fmt(r.totals.before.xp)} → ${fmt(r.totals.after.xp)} · gold ${fmt(r.totals.before.gold)} → ${fmt(r.totals.after.gold)}</li>
+        <li>Unsaved drafts kept: ${r.drafts}</li></ul>
+        <p class="muted small">The original file was kept. The summary is also stored in the workspace history.</p>
+        <button type="button" class="btn btn-primary btn-lg" id="mg-continue">Continue</button></section></section>`;
+    },
+    mount() {
+      if (!migration) {
+        host.migrationPreview().then((p) => { migration = { proposal: p }; render(); },
+          (e) => { $('#view').innerHTML = `<section class="setup"><p class="bad">${esc(cleanError(e))}</p></section>`; });
+        return;
+      }
+      if (migration.report) {
+        $('#mg-continue').addEventListener('click', async () => {
+          startup = await host.startup(); await reloadFromHost(); await refreshBackupInfo(); location.hash = '#/dashboard'; render();
+        });
+        return;
+      }
+      const use = $('#mg-use-label');
+      if (use) use.addEventListener('click', () => { $('#mg-class').value = migration.proposal.suggestedClassName; });
+      $('#mg-later').addEventListener('click', () => host.quit());
+      $('#mg-fresh').addEventListener('click', async () => {
+        try { await host.migrationStartFresh(); startup = await host.startup(); render(); } catch (e) { $('#mg-error').textContent = cleanError(e); }
+      });
+      $('#mg-go').addEventListener('click', async (ev) => {
+        const btn = ev.target;
+        btn.disabled = true;
+        const choices = {
+          teacherName: $('#mg-teacher').value, yearName: $('#mg-year').value, gradeName: $('#mg-grade').value,
+          className: $('#mg-class').value.trim() || null,
+          subjects: $$('[data-legacy]').map((el) => ({ legacy: el.dataset.legacy, name: el.value })),
+        };
+        try {
+          const r = await host.migrationFinalize(choices);
+          if (!r.ok) { $('#mg-error').textContent = 'The update could not be verified, so nothing was changed: ' + r.report.problems.join('; '); btn.disabled = false; return; }
+          migration.report = r.report;
+          render();
+        } catch (e) { $('#mg-error').textContent = cleanError(e) + ' Nothing was changed.'; btn.disabled = false; }
+      });
+    },
+  };
+
   // ---- Router -------------------------------------------------------------------
-  const routes = { dashboard, scores, rewards, heroes, display, data };
+  const routes = { dashboard, scores, rewards, heroes, display, data, setup, migrate };
   function parseHash() {
+    if (startup && startup.state === 'setup') return { name: 'setup', arg: null, query: new URLSearchParams() };
+    if (startup && startup.state === 'migration') return { name: 'migrate', arg: null, query: new URLSearchParams() };
     const h = location.hash.replace(/^#\/?/, '');
     const [path, q] = h.split('?');
     const [name, arg] = path.split('/');
@@ -1131,21 +1287,22 @@
     const r = parseHash();
     const y = window.scrollY;
     document.body.classList.toggle('mode-display', r.name === 'display');
+    document.body.classList.toggle('mode-setup', r.name === 'setup' || r.name === 'migrate');
+    paintContext();
     $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name));
     const view = $('#view');
     view.innerHTML = routes[r.name].html(r);
     if (routes[r.name].mount) routes[r.name].mount(r);
     if (opts && opts.keepScroll) window.scrollTo(0, y);
     else if (!(r.name === 'heroes' && r.arg)) window.scrollTo(0, 0);
-    document.title = { dashboard: 'Dashboard', scores: 'Score Entry', rewards: 'Automatic Rewards', heroes: 'Heroes', display: 'Classroom Display', data: 'Data & Backup' }[r.name] + ' · Classroom Quest';
+    document.title = { dashboard: 'Dashboard', scores: 'Score Entry', rewards: 'Automatic Rewards', heroes: 'Heroes', display: 'Classroom Display', data: 'Data & Backup', setup: 'Welcome', migrate: 'Update your data' }[r.name] + ' · Classroom Quest';
   }
 
   window.addEventListener('hashchange', () => render());
   document.addEventListener('DOMContentLoaded', async () => {
     $('#nav-icons').querySelectorAll('[data-ic]').forEach((el) => { el.innerHTML = icon(el.dataset.ic); });
     $('#brand-art').innerHTML = A.character({ archetype: 'mage', skin: 2, hair: '#2e1c12', hairStyle: 2 }, 7, { size: 44 });
-    if (!host.desktop) $('#backup-status').innerHTML = '<p>Running in a browser: data is kept in this browser only.</p>';
-
+    if (!host) { $('#view').innerHTML = '<section class="setup"><h1>Classroom Quest</h1><p>Please open Classroom Quest from its desktop shortcut.</p></section>'; return; }
     // In the app, "Classroom Display" opens the separate projector window.
     if (host.openDisplay && !IS_DISPLAY_WINDOW) {
       document.addEventListener('click', (ev) => {
@@ -1158,16 +1315,24 @@
     // Another window saved: reload. Don't re-render mid-typing in score entry.
     if (host.onChanged) {
       host.onChanged(async () => {
-        await reloadFromHost();
+        startup = await host.startup();
+        if (startup.state === 'ready') await reloadFromHost();
         if (parseHash().name !== 'scores') render({ keepScroll: true });
         refreshBackupInfo();
       });
     }
 
-    await reloadFromHost();
-    await refreshBackupInfo();
+    startup = await host.startup();
+    if (startup.state === 'ready') { await reloadFromHost(); await refreshBackupInfo(); }
     render();
   });
+  /** Sidebar: which year and class is open. */
+  function paintContext() {
+    const el = $('#brand-context');
+    if (!el) return;
+    el.textContent = state && startup && startup.state === 'ready'
+      ? state.context.yearName + ' · ' + state.classInfo.name + (state.context.yearStatus === 'completed' ? ' (completed)' : '') : '';
+  }
   // Exposed for debugging in the console.
   window.CQ = { get state() { return state; }, render };
 })();

@@ -41,8 +41,9 @@ function createDataManager(opts) {
     fs.writeFileSync(paths.settings, JSON.stringify(Object.assign(readSettings(), patch), null, 2));
   }
   function listBackups(prefix) {
-    if (!fs.existsSync(paths.backups)) return [];
-    return fs.readdirSync(paths.backups)
+    let names;
+    try { names = fs.readdirSync(paths.backups); } catch (e) { return []; } // missing or unusable folder: report no backups, never crash
+    return names
       .filter((f) => f.startsWith(prefix) && f.endsWith('.cqbackup'))
       .map((f) => { const st = fs.statSync(path.join(paths.backups, f)); return { name: f, at: st.mtime.toISOString(), size: st.size }; })
       .sort((a, b) => (a.name < b.name ? 1 : -1));
@@ -216,7 +217,8 @@ function createDataManager(opts) {
   }
 
   return {
-    paths, openLive, get state() { return state; }, get workspace() { return ws; }, requireWorkspace,
+    // The state is derived live: an empty workspace becomes 'ready' as soon as setup completes.
+    paths, openLive, get state() { return ws ? (ws.isEmpty() ? 'setup' : 'ready') : state; }, get workspace() { return ws; }, requireWorkspace,
     migrationPreview, migrationFinalize, migrationStartFresh,
     autoBackupIfDue, safetyBackup, exportTo, previewRestore, restoreFrom, recoverFromLatestAuto, backupStatus, listBackups,
     close: () => { if (ws) { ws.close(); ws = null; } },

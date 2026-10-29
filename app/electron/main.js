@@ -1,27 +1,36 @@
 /*
- * Electron main process: windows, the local SQLite database, and backups.
+ * Electron main process: windows, the local workspace database, migration, and backups.
  * Everything stays on this computer; the app makes no network requests.
+ * The main process owns all database writes and reward calculations (db/workspace.js);
+ * the screens can only call the allow-listed methods below.
  */
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, shell, screen, Menu, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
-const Store = require('../db/store.js');
-const { createDataManager } = require('./backup.js');
+const { createDataManager } = require('./data-manager.js');
 
 // Developers/tests can point the app at a throwaway data folder.
 if (process.env.CQ_DATA_DIR) app.setPath('userData', path.resolve(process.env.CQ_DATA_DIR));
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const INDEX = path.join(__dirname, '..', 'src', 'index.html');
-const INDEX_URL = pathToFileURL(INDEX).href; // file:///…/src/index.html
+const INDEX_URL = pathToFileURL(INDEX).href;
 const PRELOAD = path.join(__dirname, 'preload.js');
 
 // Journey tests drive native dialogs through a JSON file. Never active in the installed app.
 const TEST_AUTOMATION = !app.isPackaged && process.env.CQ_TEST_AUTOMATION === '1';
 
+// Data-layer methods the screens may call. `quiet` ones don't make other windows reload.
+const API_METHODS = {
+  getStartupInfo: { read: true }, getContext: { read: true }, getClassView: { read: true }, checkData: { read: true },
+  setupWorkspace: {}, selectClass: {}, createAssessment: {}, saveResults: {}, archiveAssessment: {}, restoreAssessment: {},
+  deleteDraftAssessment: {}, savePupil: {}, saveDisplaySettings: {}, saveDraft: { quiet: true },
+};
+
 let data, mainWin, displayWin;
+const autoBackup = () => { try { data.autoBackupIfDue(); } catch (e) { console.error('Automatic backup failed:', e.message); } };
 const today = () => new Date().toISOString().slice(0, 10);
 
 // ---- dialogs (with a test seam) ------------------------------------------------------
@@ -38,7 +47,7 @@ const ask = {
     return dialog.showOpenDialog(win, options);
   },
   async message(win, options) {
-    if (TEST_AUTOMATION) { console.log('[dialog] ' + options.message); return { response: options.cancelId === undefined ? 0 : (testAnswers().confirm === false ? options.cancelId : 0) }; }
+    if (TEST_AUTOMATION) { console.log('[dialog] ' + options.message + (options.detail ? ' | ' + options.detail.split('\n')[0] : '')); return { response: options.cancelId === undefined ? 0 : (testAnswers().confirm === false ? options.cancelId : 0) }; }
     return dialog.showMessageBox(win, options);
   },
   messageSync(options) {
@@ -49,7 +58,6 @@ const ask = {
 
 // ---- windows -------------------------------------------------------------------------
 const webPreferences = { preload: PRELOAD, contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false };
-
 function isAppPage(url) { return typeof url === 'string' && url.split(/[?#]/)[0] === INDEX_URL; }
 
 function createMainWindow() {
@@ -67,6 +75,7 @@ function createMainWindow() {
 
 /** Projector window: goes full screen on a second display if one is connected. */
 function openDisplayWindow() {
+  if (data.state !== 'ready') return;
   if (displayWin && !displayWin.isDestroyed()) { displayWin.show(); displayWin.focus(); return; }
   const here = screen.getDisplayMatching(mainWin.getBounds());
   const other = screen.getAllDisplays().find((d) => d.id !== here.id);
@@ -88,7 +97,7 @@ function broadcast(channel, exceptContents) {
 const parentOf = (ev) => BrowserWindow.fromWebContents(ev.sender) || mainWin;
 
 // ---- IPC -------------------------------------------------------------------------------
-/** Register a handler that only answers the app's own page (not other frames or URLs). */
+/** Register a handler that only answers the app's own top-level page. */
 function handle(channel, fn) {
   ipcMain.handle(channel, (ev, ...args) => {
     if (!ev.senderFrame || ev.senderFrame.parent !== null || !isAppPage(ev.senderFrame.url)) throw new Error('Refused: untrusted sender');
@@ -97,45 +106,70 @@ function handle(channel, fn) {
 }
 
 function registerIpc() {
-  handle('state:load', () => data.store.load());
-  handle('state:save', (ev, state) => { // full rewrite: seeding / demo reset only
-    data.store.save(state);
-    broadcast('state:changed', ev.sender);
-    return true;
-  });
-  handle('state:patch', (ev, patch) => { // routine saves: only what changed
-    data.store.savePatch(patch);
-    if (!patch.quiet) broadcast('state:changed', ev.sender);
-    return true;
+  handle('app:startup', () => ({ state: data.state }));
+  handle('app:quit', () => { app.quit(); return true; });
+
+  handle('api:call', (ev, method, args) => {
+    const spec = Object.prototype.hasOwnProperty.call(API_METHODS, method) ? API_METHODS[method] : null;
+    if (!spec) throw new Error('Unknown request: ' + String(method));
+    const ws = data.requireWorkspace();
+    const result = ws.api[method](args && typeof args === 'object' ? args : {});
+    if (method === 'setupWorkspace') autoBackup(); // first backup as soon as a workspace exists
+    if (!spec.read && !spec.quiet) broadcast('state:changed', ev.sender);
+    return result;
   });
 
-  handle('backup:info', () => data.info());
+  handle('migration:preview', () => data.migrationPreview());
+  handle('migration:finalize', (ev, choices) => {
+    const r = data.migrationFinalize(choices && typeof choices === 'object' ? choices : {});
+    if (r.ok) autoBackup();
+    return { ok: r.ok, report: r.report };
+  });
+  handle('migration:startFresh', () => { data.migrationStartFresh(); return { ok: true }; });
+
+  handle('backup:status', () => data.backupStatus());
 
   handle('backup:export', async (ev) => {
     const res = await ask.save(parentOf(ev), {
-      title: 'Save a backup of your class',
+      title: 'Save a backup of your classroom',
       defaultPath: path.join(app.getPath('documents'), `Classroom Quest backup ${today()}.cqbackup`),
       filters: [{ name: 'Classroom Quest backup', extensions: ['cqbackup'] }],
     });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
     data.exportTo(res.filePath);
-    return { ok: true, path: res.filePath };
+    return { ok: true };
   });
 
+  /** Validate, show what's inside (and whether it's older than the current data), confirm, restore. */
   async function confirmAndRestore(win, file) {
-    const info = Store.inspectBackup(file);
-    if (!info.ok) { await ask.message(win, { type: 'error', title: 'Cannot restore', message: info.error }); return { ok: false, error: info.error }; }
+    const p = data.previewRestore(file);
+    if (!p.ok) { await ask.message(win, { type: 'error', title: 'Cannot restore', message: p.error }); return { ok: false, error: p.error }; }
+    const when = (iso) => (iso ? new Date(iso).toLocaleString() : 'unknown');
+    const detail = [
+      path.basename(file),
+      p.format === 1 ? 'Classroom Quest 0.1 backup: it will be reviewed and migrated after restoring.' : `Teacher: ${p.teacher || '—'} · ${p.years} academic year(s) · ${p.classes} class(es)`,
+      `${p.pupils} pupils · ${p.assessments} assessments · ${p.ledger} reward entries`,
+      `Newest activity in backup: ${when(p.newestActivity)}`,
+      '',
+      'All current data will be replaced (nothing is merged). A safety copy of the current data is made first.',
+    ].join('\n');
     const r = await ask.message(win, {
       type: 'warning', buttons: ['Restore backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Restore backup?',
-      message: 'Replace your current class data with this backup?',
-      detail: `${path.basename(file)}\n${info.students} pupils · ${info.assessments} assessments · ${info.ledger} reward entries\n\n` +
-        'Your current data is saved first as a safety backup, so this can be undone.',
+      message: 'Replace your current classroom data with this backup?', detail,
     });
     if (r.response !== 0) return { ok: false, canceled: true };
+    if (p.olderThanCurrent) {
+      const r2 = await ask.message(win, {
+        type: 'warning', buttons: ['Restore the older backup', 'Cancel'], defaultId: 1, cancelId: 1, title: 'This backup is older',
+        message: 'This backup is older than your current data.',
+        detail: `Your data was last changed ${when(p.currentNewestActivity)}; the backup ends ${when(p.newestActivity)}. Restoring will remove the changes made after the backup.`,
+      });
+      if (r2.response !== 0) return { ok: false, canceled: true };
+    }
     const res = data.restoreFrom(file);
     if (!res.ok) { await ask.message(win, { type: 'error', title: 'Restore failed', message: res.error }); return res; }
     broadcast('state:changed', null);
-    return { ok: true };
+    return { ok: true, state: res.state };
   }
 
   handle('backup:restoreFile', async (ev) => {
@@ -159,17 +193,6 @@ function registerIpc() {
     return shell.openPath(data.paths.backups);
   });
 
-  handle('demo:reset', async (ev) => {
-    const r = await ask.message(parentOf(ev), {
-      type: 'warning', buttons: ['Reset to demo class', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Reset demo data?',
-      message: 'Replace all class data with the fictional demo class?',
-      detail: 'Your current data is saved first as a safety backup in the backups folder.',
-    });
-    if (r.response !== 0) return false;
-    data.resetToEmpty();
-    return true; // the renderer seeds the demo class and saves it
-  });
-
   handle('display:open', () => { openDisplayWindow(); return true; });
 }
 
@@ -185,17 +208,11 @@ app.on('web-contents-created', (ev, contents) => {
   }
 });
 
-// ---- startup: open the database, or recover ---------------------------------------------
+// ---- startup: open the workspace, or recover --------------------------------------------
 function openDataOrRecover() {
   try { data.openLive(); return true; } catch (e) {
     if (e.code === 'NEWER_SCHEMA') {
       ask.messageSync({ type: 'error', title: 'Update needed', message: e.message, buttons: ['Quit'] });
-      return false;
-    }
-    if (e.code === 'MIGRATION_FAILED') {
-      ask.messageSync({ type: 'error', title: 'Could not update your data', buttons: ['Quit'],
-        message: 'Classroom Quest could not update its data file. Your data was not changed.',
-        detail: e.message + '\n\nA copy was saved in the backups folder before the update was attempted.' });
       return false;
     }
     const choice = ask.messageSync({ type: 'error', title: 'Data file problem', buttons: ['Restore latest automatic backup', 'Quit'], defaultId: 0, cancelId: 1,
@@ -220,15 +237,14 @@ app.whenReady().then(() => {
   data = createDataManager({ dir: app.getPath('userData') }); // %APPDATA%\Classroom Quest
   if (!openDataOrRecover()) { app.quit(); return; }
   registerIpc();
-  const autoBackup = () => { try { data.autoBackupIfDue(); } catch (e) { console.error('Auto backup failed:', e.message); } };
   autoBackup();
   setInterval(autoBackup, 60 * 60 * 1000);
   createMainWindow();
 });
 
 app.on('window-all-closed', () => {
-  if (data && data.store) {
-    try { data.autoBackupIfDue(); } catch (e) { /* best effort */ }
+  if (data) {
+    try { data.autoBackupIfDue(); } catch (e) { /* recorded in settings; shown next start */ }
     data.close();
   }
   app.quit();
