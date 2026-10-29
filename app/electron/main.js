@@ -27,6 +27,9 @@ const API_METHODS = {
   getStartupInfo: { read: true }, getContext: { read: true }, getClassView: { read: true }, checkData: { read: true },
   setupWorkspace: {}, selectClass: {}, createAssessment: {}, saveResults: {}, archiveAssessment: {}, restoreAssessment: {},
   deleteDraftAssessment: {}, savePupil: {}, saveDisplaySettings: {}, saveDraft: { quiet: true },
+  // M2: workspace structure, pupils and enrollment
+  getYearOverview: { read: true }, updateProfile: {}, createYear: {}, renameYear: {}, saveGrade: {}, saveClass: {}, saveSubject: {},
+  setArchived: {}, addPupils: {}, enrollPupil: {}, movePupil: {}, leaveClass: {}, archivePupil: {},
 };
 
 let data, mainWin, displayWin;

@@ -2,12 +2,6 @@
 // Recorded as pending (todo) so they appear in every run until implemented.
 const test = require('node:test');
 
-// M2 — workspace and class management
-test.todo('M2: create, open, switch and rename academic years; the active year and class are always visible');
-test.todo('M2: adding a second class to a grade asks for names; renaming changes no records');
-test.todo('M2: pupils can be created, edited and archived; enrollment one class per pupil per year (UI)');
-test.todo('M2: mid-year class move and leaving through the UI write an audit record and no reward rows (D11)');
-
 // M3 — assessments, progression, projector
 test.todo('M3: archive / restore / delete-draft from the UI; archived results stay visible to the teacher');
 test.todo('M3: per-subject XP breakdown in the teacher view; one level per pupil per year');

@@ -501,3 +501,66 @@ body.mode-setup .nav, body.mode-setup .sidebar-foot { display: none; }
 .notice.bad { background: var(--red-soft); border-color: #f2b8b8; color: #8a1f26; }
 .brand small#brand-context { color: #f5c542; font-weight: 700; }
 .field > span.muted { text-transform: none; letter-spacing: 0; font-weight: 600; }
+
+/* ---------- Phase B M2: context bar and Classes & Pupils ---------- */
+body { grid-template-rows: auto; }
+.main-col { min-width: 0; display: flex; flex-direction: column; }
+.context-bar {
+  --year-hue: 260;
+  position: sticky; top: 0; z-index: 8; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 32px; background: hsl(var(--year-hue) 70% 97%); border-bottom: 3px solid hsl(var(--year-hue) 60% 55%);
+  box-shadow: 0 4px 14px -10px rgba(36, 26, 92, .4);
+}
+.context-bar[hidden] { display: none; }
+.ctx-dot { width: 14px; height: 14px; border-radius: 50%; background: hsl(var(--year-hue) 60% 55%); flex: none; }
+.ctx-field { display: flex; flex-direction: column; gap: 2px; }
+.ctx-field span { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); }
+.ctx-field select { font-weight: 800; padding: 6px 10px; min-width: 180px; }
+.ctx-sep { font: 700 22px var(--font-head); color: hsl(var(--year-hue) 40% 45%); }
+.ctx-badge { font-weight: 800; font-size: 12.5px; padding: 4px 10px; border-radius: 999px; background: var(--gold-soft); color: #6b4c00; }
+.ctx-teacher { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--muted); }
+body.mode-display .context-bar, body.mode-setup .context-bar { display: none; }
+body.year-completed .view { background: repeating-linear-gradient(135deg, transparent 0 22px, rgba(245, 197, 66, .06) 22px 44px); }
+
+.plain-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+.manage-grades { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
+.grade-card { display: flex; flex-direction: column; gap: 10px; }
+.add-grade { justify-content: center; border-style: dashed; }
+.class-row { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fbf7ee; display: flex; flex-direction: column; gap: 8px; }
+.class-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.row-actions { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; }
+.subject-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.subj-chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--line); font-weight: 800; font-size: 13px; }
+.inline-form { display: inline-flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; }
+.inline-form input, .inline-form select { padding: 6px 9px; font-size: 13.5px; }
+details.mini { display: inline-block; position: relative; }
+details.mini > summary { cursor: pointer; list-style: none; font-weight: 800; font-size: 13px; color: var(--violet); }
+details.mini > summary::-webkit-details-marker { display: none; }
+details.mini[open] > summary { margin-bottom: 6px; }
+details.mini[open] { display: block; flex-basis: 100%; }
+.add-section > summary { font-size: 13.5px; }
+.link-btn { background: none; border: 0; padding: 0; font: 800 13px var(--font-body); color: var(--violet); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+fieldset[disabled] .link-btn, fieldset[disabled] summary { opacity: .5; pointer-events: none; }
+.table-wrap { overflow-x: auto; }
+.pupil-table td { vertical-align: top; }
+.add-pupils textarea { width: 100%; font: 600 14px var(--font-body); border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+
+/* ---------- responsive (teacher screens) ---------- */
+@media (max-width: 1100px) {
+  .context-bar { padding: 8px 16px; }
+  .ctx-field select { min-width: 140px; }
+  .manage-grades { grid-template-columns: 1fr; }
+}
+@media (max-width: 960px) {
+  .context-bar { position: static; }
+  .ctx-teacher { margin-left: 0; }
+  .entry-table .r.pct, .entry-table th:nth-child(5) { display: none; }
+  .save-bar { bottom: 6px; }
+}
+a.chip-btn { text-decoration: none; display: inline-block; }
+.row-actions.left { margin-left: 0; }
+.pupil-table td { vertical-align: middle; }
+.quest-bar.low span { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
+.entry-table td.tags { display: table-cell; }
+.entry-table td.tags .tag { margin: 2px 4px 2px 0; }
