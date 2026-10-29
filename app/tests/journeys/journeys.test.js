@@ -394,6 +394,89 @@ test('M3: rename, archive (results stay visible), restore, delete a draft, per-s
   assert.deepEqual(page.errors().concat(disp.errors()), []);
 });
 
+/** Choose a real file in an <input type="file"> (what the Open dialog does), through the DevTools protocol. */
+async function chooseFile(page, selector, file) {
+  const doc = await page.send('DOM.getDocument', { depth: 1 });
+  const node = await page.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector });
+  assert.ok(node.result && node.result.nodeId, 'file input ' + selector);
+  const r = await page.send('DOM.setFileInputFiles', { nodeId: node.result.nodeId, files: [file] });
+  assert.equal(r.error, undefined, r.error && r.error.message);
+}
+
+test('M5: export a pupil list, import it into another section with review, CSV in the new-year wizard', { skip, timeout: 180000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz']);
+  const quiz = await createQuiz(page, 'Quiz CSV');
+  const ana = await page.eval(`CQ.state.students.find((p) => p.firstName === 'Ana').id`);
+  await focusRow(page, ana); await page.type('19');
+  await saveGrid(page);
+  const ledger = await page.eval('CQ.state.ledger.length');
+  assert.ok(quiz);
+
+  // Export through the Save dialog.
+  const csvFile = path.join(dir, 'usb', 'pupils.csv');
+  fs.mkdirSync(path.dirname(csvFile));
+  app.answerDialogs({ savePath: csvFile });
+  await route(page, '#/manage', `!!document.querySelector('[data-csvx="class"]')`);
+  assert.match(await page.eval(`document.querySelector('#view').innerText`), /names in plain text/);
+  await page.eval(`document.querySelector('[data-csvx="class"]').click(), 1`);
+  await H.waitFor(() => fs.existsSync(csvFile), 'pupil list written');
+  const csv = fs.readFileSync(csvFile, 'utf8');
+  assert.ok(csv.startsWith('﻿cq_pupil_list_version,pupil_id,first_name,last_name,display_name,character,source_class'));
+  assert.match(csv, /Ana,Santos/);
+  assert.doesNotMatch(csv, /\b19\b|XP|gold/i, 'no scores or rewards in the file');
+
+  // A teacher adds two rows in Excel: a new pupil and a possible duplicate.
+  const edited = path.join(dir, 'usb', 'pupils-edited.csv');
+  fs.writeFileSync(edited, csv.trimEnd() + '\r\n1,,Dan,Lim,,,\r\n1,,ben,cruz,,,\r\n');
+
+  // Second section; import the file there through the file picker.
+  await submitForm(page, 'form[data-act="new-class"]', { name: 'Galileo' });
+  await H.waitFor(async () => (await ctxOptions(page)).length === 2, 'second section');
+  const galileo = await page.eval(`[...document.querySelectorAll('#ctx-class option')].find((o) => o.textContent.endsWith('Galileo')).value`);
+  await route(page, `#/manage?class=${galileo}`, `document.querySelector('[data-csv-root]') && document.querySelector('[data-csv-root]').dataset.csvRoot === '${galileo}'`);
+  await page.eval(`document.querySelector('[data-csv-root]').open = true, 1`);
+  await chooseFile(page, '[data-csv-root] input[type=file]', edited);
+  await H.waitFor(() => page.eval(`document.querySelectorAll('.csv-preview tr[data-row]').length === 4`), 'preview');
+  const statuses = await page.eval(`[...document.querySelectorAll('.csv-preview tr[data-row]')].map((r) => r.dataset.status)`);
+  assert.deepEqual(statuses, ['enrolled', 'enrolled', 'new', 'duplicate'], 'Ana and Ben are already in Archimedes; Dan is new; "ben cruz" needs a decision');
+  assert.equal(await page.eval(`document.querySelector('[data-csv="import"]').disabled`), true, 'blocked until the duplicate is decided');
+  await page.eval(`(() => { const s = document.querySelector('[data-csv-decide]'); s.value = 'new'; s.dispatchEvent(new Event('change', { bubbles: true })); return 1; })()`);
+  await H.waitFor(() => page.eval(`!document.querySelector('[data-csv="import"]').disabled`), 'decided');
+  assert.match(await page.eval(`document.querySelector('[data-csv="import"]').textContent`), /Import 2 pupils/);
+  await page.eval(`document.querySelector('[data-csv="import"]').click(), 1`);
+  await H.waitFor(() => page.eval(`!document.querySelector('.csv-preview') && [...document.querySelectorAll('.pupil-table td')].some((td) => td.textContent.includes('Dan Lim'))`), 'imported');
+  const ov = await page.eval(`window.cq.call('getYearOverview', { yearId: CQ.state.context.yearId })`);
+  const inGalileo = ov.pupils.filter((p) => p.classId === galileo && !p.left).map((p) => p.name).sort();
+  assert.deepEqual(inGalileo, ['Dan Lim', 'ben cruz'], 'kept apart from the existing Ben, as chosen');
+  assert.equal(await page.eval('CQ.state.ledger.length'), ledger, 'no reward rows');
+
+  // New-year wizard with a pasted list.
+  await route(page, '#/newyear', `!!document.querySelector('#wz-name')`);
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('#wz-next-grade')`), 'structure');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`!!document.querySelector('input[name="wz-pupils"][value="csv"]')`), 'pupils step');
+  await page.eval(`document.querySelector('input[name="wz-pupils"][value="csv"]').click(), 1`);
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-wiz-csv] textarea')`), 'csv box');
+  await setVal(page, '[data-wiz-csv] textarea', 'first_name,last_name\nEva,Tan\nFe,Go\n');
+  await wizNext(page);
+  assert.equal(await page.eval(`!!document.querySelector('[data-wiz-csv]')`), true, 'must preview first');
+  await page.eval(`document.querySelector('[data-csv="preview"]').click(), 1`);
+  await H.waitFor(() => page.eval(`document.querySelectorAll('.csv-preview tr[data-status="new"]').length === 2`), 'wizard preview');
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`document.querySelector('#wiz-next').textContent.startsWith('Create')`), 'review');
+  assert.match(await page.eval(`document.querySelector('#view').innerText`), /2 pupils from the pupil list/);
+  await wizNext(page);
+  await H.waitFor(() => page.eval(`location.hash.startsWith('#/dashboard') && CQ.state.students.length === 2`), 'new year with imported pupils');
+  assert.deepEqual(await page.eval('CQ.state.students.map((s) => s.name).sort()'), ['Eva Tan', 'Fe Go']);
+  assert.equal(await page.eval('CQ.state.ledger.length + CQ.state.assessments.length'), 0);
+  assert.deepEqual(page.errors(), []);
+});
+
 test('upgrade from 0.1: migration review, legacy label offered, history preserved, make-up journey', { skip, timeout: 120000 }, async () => {
   const dir = H.tempDir('cq-journey-');
   fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
@@ -518,7 +601,7 @@ test('security: no Node in the renderer, no navigation away, only allow-listed d
   await ready(page);
   await setupThroughUi(page, ['Ana Santos']);
   assert.equal(await page.eval(`typeof require + '|' + typeof process`), 'undefined|undefined');
-  assert.deepEqual(await page.eval(`Object.keys(window.cq).sort()`), ['backupStatus', 'call', 'desktop', 'exportBackup', 'migrationFinalize', 'migrationPreview',
+  assert.deepEqual(await page.eval(`Object.keys(window.cq).sort()`), ['backupStatus', 'call', 'desktop', 'exportBackup', 'exportPupils', 'migrationFinalize', 'migrationPreview',
     'migrationStartFresh', 'onChanged', 'openBackupFolder', 'openDisplay', 'quit', 'restoreFromFile', 'restoreLocal', 'startup']);
   for (const m of ['addLedger', 'awardXp', 'save', 'savePatch', '__proto__', 'constructor']) {
     assert.equal(await page.eval(`window.cq.call(${JSON.stringify(m)}, { xp: 9999 }).then(() => 'accepted', () => 'refused')`), 'refused', m);

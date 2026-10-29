@@ -34,6 +34,8 @@ const API_METHODS = {
   updateAssessment: {}, getDisplayData: { read: true },
   // M4: year lifecycle, new-year wizard, history
   getYearSummary: { read: true }, completeYear: {}, reopenYear: {}, startYear: {}, getHistory: { read: true },
+  // M5: CSV pupil lists (export goes through the csv:exportPupils channel, which writes the file)
+  previewPupilImport: { read: true }, importPupils: {},
 };
 // The projector window may only read its own payload and change display settings (no scores, no other data).
 const DISPLAY_METHODS = new Set(['getDisplayData', 'saveDisplaySettings']);
@@ -204,6 +206,20 @@ function registerIpc() {
   handle('backup:openFolder', () => {
     fs.mkdirSync(data.paths.backups, { recursive: true });
     return shell.openPath(data.paths.backups);
+  });
+
+  /** Save a pupil list chosen on the Classes & Pupils screen (UTF-8 with BOM, opens in Excel). */
+  handle('csv:exportPupils', async (ev, args) => {
+    const a = args && typeof args === 'object' ? args : {};
+    const ws = data.requireWorkspace();
+    const out = ws.api.exportPupilList({ yearId: a.yearId, classIds: Array.isArray(a.classIds) ? a.classIds.map(String) : null });
+    const res = await ask.save(parentOf(ev), {
+      title: 'Save the pupil list', defaultPath: path.join(app.getPath('documents'), out.fileName),
+      filters: [{ name: 'CSV (Excel)', extensions: ['csv'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(res.filePath, out.csv, 'utf8');
+    return { ok: true, count: out.count, file: path.basename(res.filePath) };
   });
 
   handle('display:open', () => { openDisplayWindow(); return true; });

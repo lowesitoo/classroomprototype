@@ -15,6 +15,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 const E = require('../src/js/engine.js');
+const CSV = require('./csv.js');
 
 const FORMAT = 2;
 const APP_ID = 'classroom-quest';
@@ -339,6 +340,80 @@ function createWorkspace(db, file) {
       lastLevelUpBatch: slim(st.batches.filter((b) => b.levelUps.some((l) => roster.has(l.sid))).pop()),
       celebratedLast: !!(last && kvGet('celebrated', {})[last.id]),
     };
+  }
+
+  // ---- CSV import: plan (read-only) and apply ---------------------------------------------------
+  const nameKey = (first, last) => (String(first || '') + ' ' + String(last || '')).trim().replace(/\s+/g, ' ').toLowerCase();
+  /**
+   * Status of every row of a pupil list, against the identities in this database and (when given)
+   * the enrollments of one year. Possible duplicates are never merged automatically.
+   */
+  function planImport(text, yearId) {
+    const list = CSV.readPupilList(text);
+    if (list.error) return { format: list.format, error: list.error, rows: [], counts: {} };
+    const byId = new Map(q('SELECT * FROM pupils').all().map((p) => [p.id, p]));
+    const byName = new Map();
+    for (const p of byId.values()) { const k = nameKey(p.first_name, p.last_name); if (!byName.has(k)) byName.set(k, p); }
+    const enrolledIn = new Map(yearId ? q(`SELECT e.pupil_id, c.name AS class_name, g.name AS grade_name FROM enrollments e JOIN classes c ON c.id = e.class_id
+      JOIN grades g ON g.id = c.grade_id WHERE e.year_id = ?`).all(yearId).map((r) => [r.pupil_id, classLabel(r)]) : []);
+    const seenInFile = new Map();
+    const fullName = (p) => `${p.first_name}${p.last_name ? ' ' + p.last_name : ''}`;
+    const rows = list.rows.map((r) => {
+      const out = { row: r.row, first: r.first, last: r.last, display: r.display, character: r.character };
+      if (r.reason) return Object.assign(out, { status: 'invalid', reason: r.reason });
+      const known = r.pupilId && byId.get(r.pupilId);
+      if (known) {
+        if (seenInFile.has('id:' + known.id)) return Object.assign(out, { status: 'invalid', reason: `Row ${r.row}: the same pupil is listed twice (see row ${seenInFile.get('id:' + known.id)})` });
+        seenInFile.set('id:' + known.id, r.row);
+        // Existing pupils are never overwritten: differences are shown, not applied.
+        const differences = [];
+        if (r.first !== known.first_name || (r.last || '') !== (known.last_name || '')) differences.push(`name in file: ${(r.first + ' ' + r.last).trim()} (kept: ${fullName(known)})`);
+        if (r.display && r.display !== known.display_name) differences.push(`display name in file: ${r.display} (kept: ${known.display_name})`);
+        if (r.character && r.character !== known.archetype) differences.push(`character in file: ${r.character} (kept: ${known.archetype})`);
+        Object.assign(out, { pupilId: known.id, name: fullName(known), differences });
+        if (enrolledIn.has(known.id)) return Object.assign(out, { status: 'enrolled', className: enrolledIn.get(known.id) });
+        return Object.assign(out, { status: 'existing' });
+      }
+      const key = nameKey(r.first, r.last);
+      const match = byName.get(key);
+      const earlier = seenInFile.get('name:' + key);
+      seenInFile.set('name:' + key, seenInFile.get('name:' + key) || r.row);
+      if (match) return Object.assign(out, { status: 'duplicate', matchId: match.id, matchName: fullName(match), matchClass: enrolledIn.get(match.id) || null });
+      if (earlier) return Object.assign(out, { status: 'duplicate', matchRow: earlier, matchName: `row ${earlier} of this file` });
+      return Object.assign(out, { status: 'new' });
+    });
+    const counts = {};
+    for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
+    return { format: list.format, rows, counts };
+  }
+
+  /** Create identities and enrollments for a reviewed plan. Never creates assessments, results, ledger rows, badges or progression. */
+  function applyImport(plan, yearId, classId, decisions, t) {
+    const enrolled = yearPupilIds(yearId);
+    let added = 0, reused = 0, skipped = 0, n = q('SELECT COUNT(*) AS n FROM pupils').get().n;
+    const enroll = (pid) => { q('INSERT INTO enrollments (id, year_id, class_id, pupil_id, created_at) VALUES (?, ?, ?, ?, ?)').run(uuidv7(), yearId, classId, pid, t); enrolled.add(pid); };
+    const create = (r) => {
+      const id = uuidv7();
+      const first = text(r.first, 'First name', 60);
+      const last = optText(r.last, 'Last name', 60) || '';
+      const archetype = ARCHETYPES.includes(r.character) ? r.character : ARCHETYPES[n % ARCHETYPES.length];
+      q('INSERT INTO pupils (id, first_name, last_name, display_name, archetype, skin, hair, hair_style, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, first, last, r.display || shortName(first, last), archetype, n % 5, '#1b1b1b', n % 4, t);
+      n++;
+      enroll(id); added++;
+    };
+    for (const r of plan.rows) {
+      if (r.status === 'invalid' || r.status === 'enrolled') { skipped++; continue; }
+      if (r.status === 'new') { create(r); continue; }
+      if (r.status === 'existing') { if (enrolled.has(r.pupilId)) skipped++; else { enroll(r.pupilId); reused++; } continue; }
+      // possible duplicate: the teacher decides
+      const d = decisions[r.row] || decisions[String(r.row)];
+      need(d === 'same' || d === 'new', `Row ${r.row}: choose "same pupil" or "new pupil" for ${r.first} ${r.last}`.trim());
+      if (d === 'new') create(r);
+      else if (r.matchId && !enrolled.has(r.matchId)) { enroll(r.matchId); reused++; }
+      else skipped++;
+    }
+    return { added, reused, skipped };
   }
 
   // ---- validation of score entries ------------------------------------------------------------
@@ -1063,10 +1138,21 @@ function createWorkspace(db, file) {
           }
           audit('pupils_carried_over', id, { from: from.name, to: name, pupils: carried });
         }
-        audit('year_created', id, { name, grades: grades.length, classes, subjects, pupilsCarriedOver: carried });
+        let imported = 0;
+        const ci = args.csvImport;
+        if (ci && typeof ci.text === 'string') {
+          const cid = classByKey.get(ci.toKey);
+          need(cid, 'Choose the section the pupil list goes into');
+          const plan = planImport(ci.text, id);
+          need(!plan.error, plan.error);
+          const res = applyImport(plan, id, cid, ci.decisions || {}, t);
+          imported = res.added + res.reused;
+          audit('pupils_imported', id, Object.assign({ class: 'new year', format: plan.format }, res));
+        }
+        audit('year_created', id, { name, grades: grades.length, classes, subjects, pupilsCarriedOver: carried, pupilsImported: imported });
         const first = classByKey.values().next().value;
         if (first) kvSet('currentClass', first);
-        return { id, classId: first || null, pupils: carried };
+        return { id, classId: first || null, pupils: carried + imported };
       });
     },
 
@@ -1085,6 +1171,46 @@ function createWorkspace(db, file) {
       }
       rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
       return rows.slice(0, limit);
+    },
+
+    // ---- M5: CSV pupil lists (§7.3) ------------------------------------------------------------
+    /** Save a pupil list (identity only; no results, XP, gold, badges or progression). */
+    exportPupilList(args) {
+      const y = year(args && args.yearId);
+      need(y, 'Academic year not found');
+      const ids = Array.isArray(args.classIds) && args.classIds.length ? args.classIds : null;
+      const rows = q(`SELECT p.*, c.id AS class_id, c.name AS class_name, g.name AS grade_name FROM enrollments e JOIN pupils p ON p.id = e.pupil_id
+        JOIN classes c ON c.id = e.class_id JOIN grades g ON g.id = c.grade_id WHERE e.year_id = ? AND e.ended_at IS NULL ORDER BY g.sort, c.sort, p.last_name, p.first_name`).all(y.id)
+        .filter((r) => !ids || ids.includes(r.class_id));
+      need(rows.length, 'There are no pupils to export');
+      const labels = Array.from(new Set(rows.map((r) => classLabel(r))));
+      const pupils = rows.map((r) => Object.assign(pupilOut(r), { sourceClass: classLabel(r) }));
+      audit('pupils_exported', y.id, { classes: labels, pupils: pupils.length });
+      const safe = (s) => s.replace(/[\\/:*?"<>|]+/g, '-').trim();
+      return { fileName: safe(`Pupils ${labels.length === 1 ? labels[0] : 'all sections'} ${y.name}`) + '.csv', csv: CSV.exportList(pupils), count: pupils.length };
+    },
+
+    /** Read-only: what importing this file into a class would do, row by row. */
+    previewPupilImport(args) {
+      need(args && typeof args.text === 'string', 'Choose a file first');
+      let yearId = null;
+      if (args.classId) { const ctx = classContext(args.classId); need(ctx, 'Section not found'); yearId = ctx.year_id; }
+      return planImport(args.text, yearId);
+    },
+
+    /** Import a reviewed pupil list into a class, in one transaction. decisions: { [row]: 'same' | 'new' } for possible duplicates. */
+    importPupils(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'importPupils', () => {
+        const ctx = classContext(args.classId);
+        need(ctx, 'Section not found');
+        activeYear(ctx.year_id);
+        const plan = planImport(args.text, ctx.year_id);
+        need(!plan.error, plan.error);
+        const r = applyImport(plan, ctx.year_id, ctx.class_id, args.decisions || {}, now());
+        audit('pupils_imported', ctx.year_id, Object.assign({ class: classLabel(ctx), format: plan.format }, r));
+        return r;
+      });
     },
 
     checkData() {

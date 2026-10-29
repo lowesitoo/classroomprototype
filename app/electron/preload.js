@@ -19,4 +19,5 @@ contextBridge.exposeInMainWorld('cq', {
   restoreLocal: (name) => ipcRenderer.invoke('backup:restoreLocal', name),
   openBackupFolder: () => ipcRenderer.invoke('backup:openFolder'),
   openDisplay: () => ipcRenderer.invoke('display:open'),
+  exportPupils: (args) => ipcRenderer.invoke('csv:exportPupils', args),
 });

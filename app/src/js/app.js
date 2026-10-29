@@ -1444,9 +1444,11 @@
         <div class="chips">${structure.map((y) => `<a class="chip-btn ${y.id === yearId ? 'on' : ''}" href="#/manage?year=${encodeURIComponent(y.id)}">${esc(y.name)}${y.status === 'completed' ? ' · completed' : ''}</a>`).join('')}</div>
         <div class="row">
           <a class="btn btn-primary btn-sm" href="#/newyear" id="new-year-btn">+ New academic year…</a>
+          <button type="button" class="btn btn-ghost btn-sm" data-csvx="year" id="export-year">Export pupils (CSV)</button>
           <a class="btn btn-ghost btn-sm" href="#/year?id=${encodeURIComponent(ov.year.id)}" id="year-lifecycle">${locked ? 'Reopen ' + esc(ov.year.name) + '…' : 'Complete ' + esc(ov.year.name) + '…'}</a>
           ${locked ? '' : `<form class="inline-form" data-act="rename-year"><label class="field"><span>Rename ${esc(ov.year.name)}</span><input name="name" maxlength="40" value="${esc(ov.year.name)}" required></label><button class="btn btn-ghost btn-sm" type="submit">Rename</button></form>`}
         </div>
+        <p class="muted small">Pupil lists (CSV) contain names in plain text: keep the file somewhere safe, and delete it when you no longer need it.</p>
         <p class="muted small">In a new academic year everyone begins at Level 1 with 0 XP and 0 gold. The wizard can copy the class structure and carry pupils over; nothing else is copied.</p>
       </section>
       ${locked ? `<div class="notice warn">${icon('shield')}<div><strong>${esc(ov.year.name)} is completed and read-only.</strong> <a class="link" href="#/year?id=${encodeURIComponent(ov.year.id)}">Reopen it</a> to make changes.</div></div>` : ''}
@@ -1525,6 +1527,22 @@
             default: return undefined;
           }
         } catch (e) { /* message already shown */ }
+      }));
+      const csvRoot = $('[data-csv-root]');
+      if (csvRoot) {
+        const cid = csvRoot.dataset.csvRoot, st = csvStateFor(cid);
+        csvRoot.addEventListener('toggle', () => { st.open = csvRoot.open; });
+        bindCsvBox(csvRoot, st, cid, async () => {
+          const r = await call('importPupils', { requestId: newRequestId(), classId: cid, text: st.text, decisions: st.decisions });
+          Object.assign(st, { open: false, text: '', plan: null, decisions: {}, error: null });
+          return done(`Imported ${r.added} new and ${r.reused} existing pupil${r.added + r.reused === 1 ? '' : 's'}${r.skipped ? `; ${r.skipped} skipped` : ''}`);
+        });
+      }
+      $$('[data-csvx]').forEach((b) => b.addEventListener('click', async () => {
+        try {
+          const r = await host.exportPupils({ yearId: ov.year.id, classIds: b.dataset.csvx === 'class' ? [selClass()] : null });
+          if (r && r.ok) toast(`Saved ${r.count} pupil${r.count === 1 ? '' : 's'} to ${r.file}`);
+        } catch (e) { toast(cleanError(e)); }
       }));
     },
   };
@@ -1684,10 +1702,14 @@
         const ov = w.pupilOv;
         const targets = wizClasses();
         const carry = w.pupilMode === 'carry';
+        if (!w.csv) w.csv = { text: '', plan: null, decisions: {}, error: null };
+        if (!targets.some((x) => x.key === w.csvTo)) w.csvTo = targets[0] && targets[0].key;
         body = `
           <label class="check"><input type="radio" name="wz-pupils" value="carry" ${carry ? 'checked' : ''} ${targets.length ? '' : 'disabled'}> Carry pupils over from
             <select id="wz-pupil-from">${structure.map((y) => `<option value="${esc(y.id)}" ${y.id === w.pupilFrom ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select></label>
-          <label class="check"><input type="radio" disabled> Import a CSV pupil list <span class="muted small">(coming in a later update)</span></label>
+          <label class="check"><input type="radio" name="wz-pupils" value="csv" ${w.pupilMode === 'csv' ? 'checked' : ''} ${targets.length ? '' : 'disabled'}> Import a pupil list (CSV) into
+            <select id="wz-csv-to">${targets.map((x) => `<option value="${esc(x.key)}" ${w.csvTo === x.key ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+          ${w.pupilMode === 'csv' && targets.length ? `<div data-wiz-csv>${csvBox(w.csv, { confirm: false })}</div>` : ''}
           <label class="check"><input type="radio" name="wz-pupils" value="fresh" ${carry ? '' : 'checked'}> Start with no pupils (add them later)</label>
           ${!targets.length ? '<p class="muted small">Add at least one grade in the previous step to carry pupils over.</p>' : ''}
           ${carry && !ov ? '<p class="muted">Loading pupils…</p>' : ''}
@@ -1703,13 +1725,13 @@
             }).join('')}</div>` : ''}
           ${nav()}`;
       } else {
-        const n = w.pupilMode === 'carry' && w.ticked ? w.ticked.size : 0;
+        const n = w.pupilMode === 'carry' && w.ticked ? w.ticked.size : w.pupilMode === 'csv' ? csvCount(w.csv) : 0;
         const nClasses = w.structMode === 'copy' ? w.grades.reduce((k, g) => k + g.classes.length, 0) : 0;
         body = `
           <ul class="lines">
             <li><strong>${esc(w.name)}</strong>${w.startsOn || w.endsOn ? ` <span class="muted">${esc(w.startsOn || '…')} to ${esc(w.endsOn || '…')}</span>` : ''}</li>
             <li>${w.structMode === 'copy' ? `${w.grades.length} grade${w.grades.length === 1 ? '' : 's'}, ${nClasses} section${nClasses === 1 ? '' : 's'}: ${w.grades.map((g) => esc(g.name)).join(', ')}` : 'No grades yet'}</li>
-            <li>${n ? `${n} pupil${n === 1 ? '' : 's'} carried over` : 'No pupils yet'}</li>
+            <li>${n ? `${n} pupil${n === 1 ? '' : 's'} ${w.pupilMode === 'csv' ? 'from the pupil list' : 'carried over'}` : 'No pupils yet'}</li>
           </ul>
           <div class="notice">${icon('shield')}<div><strong>Nothing else is copied:</strong> no assessments, results, XP, gold, levels or badges.
             Everyone starts at <strong>Level 1 with 0 XP and 0 gold</strong>. Earlier years keep their own records and badges.</div></div>
@@ -1731,6 +1753,7 @@
         }).catch(() => {});
       };
       if (w.step === 2) loadPupils();
+      if (w.step === 2 && w.pupilMode === 'csv') bindCsvBox($('[data-wiz-csv]'), w.csv, null, null);
       const onInput = (ev) => {
         const el = ev.target;
         if (el.id === 'wz-name') w.name = el.value;
@@ -1750,6 +1773,7 @@
         if (el.name === 'wz-pupils') { w.pupilMode = el.value; render({ keepScroll: true }); }
         if (el.id === 'wz-pupil-from') { w.pupilFrom = el.value; w.pupilOv = null; render({ keepScroll: true }); }
         if (el.dataset.target) w.target[el.dataset.target] = el.value;
+        if (el.id === 'wz-csv-to') w.csvTo = el.value;
         if (el.dataset.pupil) { if (el.checked) w.ticked.add(el.dataset.pupil); else w.ticked.delete(el.dataset.pupil); }
       };
       // #view outlives each render: remove these listeners when the screen re-renders.
@@ -1780,13 +1804,18 @@
           const keys = new Set(wizClasses().map((c) => c.key));
           if (Object.values(w.target).some((k) => !keys.has(k))) w.target = defaultTargets();
         }
+        if (w.step === 2 && w.pupilMode === 'csv') {
+          if (!w.csv.plan) { toast('Preview the pupil list first'); return; }
+          if (csvPending(w.csv)) { toast('Choose "same" or "new" for every possible duplicate'); return; }
+        }
         if (w.step < STEPS.length - 1) { w.step++; render(); return; }
         b.disabled = true;
         const pupils = w.pupilMode === 'carry' && w.pupilOv ? w.pupilOv.pupils.filter((p) => w.ticked.has(p.id)).map((p) => ({ pupilId: p.id, toKey: w.target[p.classId] })) : [];
         try {
           const r = await call('startYear', { requestId: newRequestId(), name: w.name, startsOn: w.startsOn || undefined, endsOn: w.endsOn || undefined,
             grades: w.grades.map((g) => ({ name: g.name.trim(), classes: g.classes.map((c) => ({ key: c.key, name: c.name.trim(), subjects: c.subjects })) })),
-            carryOver: pupils.length ? { fromYearId: w.pupilFrom, pupils } : null });
+            carryOver: pupils.length ? { fromYearId: w.pupilFrom, pupils } : null,
+            csvImport: w.pupilMode === 'csv' && w.csv.plan ? { text: w.csv.text, toKey: w.csvTo, decisions: w.csv.decisions } : undefined });
           const name = w.name;
           wiz = null; manage.ov = null;
           await reloadFromHost();
@@ -1893,6 +1922,91 @@
     </div>`;
   }
 
+  // =============================================================================
+  // CSV pupil lists (M5, §7.3): a file or a pasted list → preview → review → import
+  // =============================================================================
+  const CSV_STATUS = {
+    new: ['New', 'tag-green'], existing: ['Already here', 'tag-lvl'], duplicate: ['Possible duplicate', 'tag-gold'],
+    enrolled: ['Already enrolled', 'tag-muted'], invalid: ['Invalid', 'tag-bad'],
+  };
+  const csvPending = (st) => (st.plan ? st.plan.rows.filter((r) => r.status === 'duplicate' && !st.decisions[r.row]).length : 0);
+  function csvCount(st) {
+    if (!st.plan) return 0;
+    return st.plan.rows.filter((r) => r.status === 'new' || r.status === 'existing' || (r.status === 'duplicate' && st.decisions[r.row] === 'new')
+      || (r.status === 'duplicate' && st.decisions[r.row] === 'same' && r.matchId && !r.matchClass)).length;
+  }
+  /** File picker or paste box, then the row-by-row preview. `st` = { text, plan, decisions, error }. */
+  function csvBox(st, opts) {
+    const p = st.plan;
+    const detail = (r) => {
+      if (r.status === 'invalid') return esc(r.reason);
+      if (r.status === 'enrolled') return `Already in ${esc(r.className)} this year: skipped`;
+      if (r.status === 'existing') return r.differences.length ? `Re-uses the existing pupil. Not changed: ${r.differences.map(esc).join('; ')}` : 'Re-uses the existing pupil';
+      if (r.status === 'duplicate') return `Same name as ${esc(r.matchName)}${r.matchClass ? ` (in ${esc(r.matchClass)})` : ''}.
+        <select data-csv-decide="${r.row}" aria-label="Row ${r.row}: same or new pupil"><option value="">Choose…</option>
+        <option value="same" ${st.decisions[r.row] === 'same' ? 'selected' : ''}>Same pupil${r.matchClass ? ' (skip: already enrolled)' : r.matchId ? '' : ' (skip this row)'}</option>
+        <option value="new" ${st.decisions[r.row] === 'new' ? 'selected' : ''}>New pupil</option></select>`;
+      return '';
+    };
+    return `<div class="csv-box">
+      <div class="row">
+        <label class="field"><span>Pupil list file (.csv)</span><input type="file" accept=".csv,text/csv,text/plain" data-csv="file"></label>
+        <span class="muted small">or</span>
+        <label class="field grow"><span>Paste the list (first name, last name per line)</span><textarea rows="3" data-csv="text" placeholder="Ana,Santos">${esc(st.text || '')}</textarea></label>
+        <div class="field actions"><button class="btn btn-ghost btn-sm" type="button" data-csv="preview">Preview</button></div>
+      </div>
+      <p class="muted small">Accepted: a pupil list exported from Classroom Quest, or a simple two-column file (first name, last name) with or without a header.
+      Only names are read: no scores, XP or badges are ever imported, and existing pupils are never changed.</p>
+      ${st.error ? `<div class="notice bad">${icon('shield')}<div>${esc(st.error)}</div></div>` : ''}
+      ${p ? `<div class="csv-summary">${Object.entries(CSV_STATUS).filter(([k]) => p.counts[k]).map(([k, [label, cls]]) => `<span class="tag ${cls}">${p.counts[k]} ${label.toLowerCase()}${k === 'duplicate' && p.counts[k] > 1 ? 's' : ''}</span>`).join(' ')}
+          <span class="muted small">(${p.format === 'versioned' ? 'Classroom Quest pupil list' : 'two-column list'})</span></div>
+        <div class="table-wrap"><table class="table compact csv-preview"><thead><tr><th>Row</th><th>Name</th><th>Status</th><th>Details</th></tr></thead><tbody>
+        ${p.rows.map((r) => `<tr data-row="${r.row}" data-status="${r.status}"><td>${r.row}</td><td>${esc(((r.first || '') + ' ' + (r.last || '')).trim() || '—')}</td>
+          <td><span class="tag ${CSV_STATUS[r.status][1]}">${CSV_STATUS[r.status][0]}</span></td><td>${detail(r)}</td></tr>`).join('')}</tbody></table></div>
+        ${opts.confirm ? `<div class="row-actions left"><button class="btn btn-primary btn-sm" type="button" data-csv="import" ${csvPending(st) || !csvCount(st) ? 'disabled' : ''}>Import ${csvCount(st)} pupil${csvCount(st) === 1 ? '' : 's'}</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-csv="clear">Cancel</button>
+          ${csvPending(st) ? `<span class="muted small">Choose “same” or “new” for ${csvPending(st)} possible duplicate${csvPending(st) === 1 ? '' : 's'} first.</span>` : ''}</div>` : ''}` : ''}
+    </div>`;
+  }
+  /** Wire a csvBox. classId: preview against that class's year (null = a year that doesn't exist yet). */
+  function bindCsvBox(root, st, classId, onImport) {
+    if (!root) return;
+    const preview = async () => {
+      st.error = null;
+      try {
+        const plan = await call('previewPupilImport', { classId, text: st.text || '' });
+        if (plan.error) { st.plan = null; st.error = plan.error; } else { st.plan = plan; st.decisions = {}; }
+      } catch (e) { st.plan = null; }
+      render({ keepScroll: true });
+    };
+    const file = $('[data-csv="file"]', root);
+    if (file) file.addEventListener('change', () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      if (f.size > 1024 * 1024) { st.plan = null; st.error = 'The file is larger than 1 MB. Is it a pupil list?'; render({ keepScroll: true }); return; }
+      const rd = new FileReader();
+      rd.onload = () => { st.text = String(rd.result || ''); preview(); };
+      rd.readAsText(f, 'utf-8');
+    });
+    const ta = $('[data-csv="text"]', root);
+    if (ta) ta.addEventListener('input', () => { st.text = ta.value; });
+    root.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-csv]');
+      if (!b || b.tagName === 'INPUT' || b.tagName === 'TEXTAREA') return;
+      if (b.dataset.csv === 'preview') preview();
+      if (b.dataset.csv === 'clear') { Object.assign(st, { text: '', plan: null, decisions: {}, error: null }); render({ keepScroll: true }); }
+      if (b.dataset.csv === 'import' && onImport) { b.disabled = true; try { await onImport(); } catch (e) { b.disabled = false; } }
+    });
+    root.addEventListener('change', (ev) => {
+      const s = ev.target.closest('[data-csv-decide]');
+      if (!s) return;
+      if (s.value) st.decisions[s.dataset.csvDecide] = s.value; else delete st.decisions[s.dataset.csvDecide];
+      render({ keepScroll: true });
+    });
+  }
+  const manageCsv = {}; // per class: { open, text, plan, decisions, error }
+  const csvStateFor = (classId) => (manageCsv[classId] = manageCsv[classId] || { open: false, text: '', plan: null, decisions: {}, error: null });
+
   function pupilsPanel(sel, ov, allClasses) {
     const here = ov.pupils.filter((p) => p.classId === sel.c.id && !p.left);
     const left = ov.pupils.filter((p) => p.classId === sel.c.id && p.left);
@@ -1900,7 +2014,8 @@
     const note = manageNote && manageNote.classId === sel.c.id ? manageNote : null;
     return `<section class="card" data-pupils-class="${esc(sel.c.id)}">
       <div class="card-head"><h3>${icon('users')} Pupils in ${esc(sel.label)}</h3>
-        <span class="muted small">${here.length} pupil${here.length === 1 ? '' : 's'} · one section per pupil per year</span></div>
+        <span class="muted small">${here.length} pupil${here.length === 1 ? '' : 's'} · one section per pupil per year</span>
+        ${here.length ? '<button type="button" class="btn btn-ghost btn-sm" data-csvx="class">Export this section (CSV)</button>' : ''}</div>
       ${here.length ? `<div class="table-wrap"><table class="table pupil-table"><thead><tr><th>Pupil</th><th>Shown as</th><th>Actions</th></tr></thead><tbody>
         ${here.map((p) => `<tr>
           <td><span class="person"><span class="person-art">${A.character(p, summary(p.id).appearanceLevel || 1, { size: 32 })}</span>${esc(p.name)}</span></td>
@@ -1922,6 +2037,8 @@
           <textarea name="names" rows="4" placeholder="First and last name, for example&#10;Ana Santos"></textarea></label>
         <div class="row"><button class="btn btn-primary btn-sm" type="submit">Add pupils</button></div>
       </form>
+      <details class="mini csv-import" data-csv-root="${esc(sel.c.id)}" ${csvStateFor(sel.c.id).open ? 'open' : ''}><summary>Import a pupil list (CSV)…</summary>
+        ${csvBox(csvStateFor(sel.c.id), { confirm: true })}</details>
       ${note ? `<div class="notice warn">${icon('users')}<div><strong>Not added, because a pupil with the same name is already enrolled this year:</strong> ${note.skipped.map(esc).join(', ')}.
         If these are different pupils, add them anyway. <div class="row"><button type="button" class="btn btn-ghost btn-sm" data-act="add-anyway">Add them anyway</button>
         <button type="button" class="link-btn" data-act="dismiss-note">Dismiss</button></div></div></div>` : ''}
