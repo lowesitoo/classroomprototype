@@ -235,6 +235,14 @@ function createWorkspace(db, file) {
     return batch;
   }
 
+  /** The latest score save of a year (kept per year, so work in one year never changes another's view). */
+  function lastReport(yearId) {
+    const own = kvGet('lastReport:' + yearId, null);
+    if (own) return own;
+    const legacy = kvGet('lastReportId', null); // written by the 0.1 migration (one year only)
+    return legacy && q('SELECT 1 FROM save_reports WHERE id = ? AND year_id = ?').get(legacy, yearId) ? legacy : null;
+  }
+
   /** The class to open: the one asked for, else the last one opened, else the newest active one. */
   function currentClass(classId) {
     let ctx = (classId || kvGet('currentClass', null)) && classContext(classId || kvGet('currentClass', null));
@@ -310,7 +318,7 @@ function createWorkspace(db, file) {
       if (x.id === 'century' || x.id === 'first_steps' || !roster.has(x.sid)) return;
       (badgeWall[x.id] = badgeWall[x.id] || new Set()).add(x.sid);
     }));
-    const lastId = kvGet('lastReportId', null);
+    const lastId = lastReport(ctx.year_id);
     const last = st.batches.find((b) => b.id === lastId);
     return {
       version: 1,
@@ -434,7 +442,7 @@ function createWorkspace(db, file) {
         drafts: kvGet('drafts', {}),
         display: kvGet('display', DEFAULT_DISPLAY),
         celebrated: kvGet('celebrated', {}),
-        lastBatchId: kvGet('lastReportId', null),
+        lastBatchId: lastReport(yearId),
         demoScores: {},
       };
     },
@@ -515,7 +523,7 @@ function createWorkspace(db, file) {
         });
         const drafts = kvGet('drafts', {});
         if (drafts[a.id]) { delete drafts[a.id]; kvSet('drafts', drafts); }
-        kvSet('lastReportId', batch.id);
+        kvSet('lastReport:' + a.year_id, batch.id);
         if (isReopened(a.year_id) && changed) audit('edit_in_reopened_year', a.year_id, { assessment: a.title, changed });
         return { reportId: batch.id, mode: batch.mode, changed };
       });
@@ -928,6 +936,157 @@ function createWorkspace(db, file) {
     },
 
     /** Integrity check: database health, relationships, and reward totals (report only). */
+    // ---- M4: academic-year lifecycle (§8) ------------------------------------------------------
+    /** What completing (or reopening) a year means: totals, drafts still open, and its history. */
+    getYearSummary(args) {
+      const y = year(args && args.yearId);
+      need(y, 'Academic year not found');
+      const n = (sql) => q(sql).get(y.id).n;
+      const inYear = `SELECT a.id FROM assessments a JOIN subjects s ON s.id = a.subject_id JOIN classes c ON c.id = s.class_id JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ?`;
+      return {
+        year: { id: y.id, name: y.name, status: y.status, startsOn: y.starts_on, endsOn: y.ends_on, reopened: isReopened(y.id) },
+        counts: {
+          pupils: n('SELECT COUNT(*) AS n FROM enrollments WHERE year_id = ?'),
+          classes: n('SELECT COUNT(*) AS n FROM classes c JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ? AND c.archived_at IS NULL'),
+          assessments: n(`SELECT COUNT(*) AS n FROM assessments WHERE status = 'final' AND id IN (${inYear})`),
+          results: n(`SELECT COUNT(*) AS n FROM results WHERE assessment_id IN (${inYear})`),
+          xp: q('SELECT COALESCE(SUM(xp), 0) AS n FROM ledger WHERE year_id = ?').get(y.id).n,
+          badges: n('SELECT COUNT(*) AS n FROM achievements WHERE year_id = ?'),
+        },
+        drafts: q(`SELECT a.id, a.title, g.name AS grade_name, c.name AS class_name FROM assessments a JOIN subjects s ON s.id = a.subject_id
+          JOIN classes c ON c.id = s.class_id JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ? AND a.status = 'draft' ORDER BY a.created_at`).all(y.id)
+          .map((d) => ({ id: d.id, title: d.title, className: classLabel(d) })),
+        events: q('SELECT action, reason, at FROM year_events WHERE year_id = ? ORDER BY at, rowid').all(y.id),
+      };
+    },
+
+    /** Complete a year: everything is kept and becomes read-only. The teacher types the year's name. */
+    completeYear(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'completeYear', () => {
+        const y = activeYear(args.yearId);
+        need(typeof args.confirmName === 'string' && args.confirmName.trim() === y.name, `Type "${y.name}" exactly to confirm`);
+        const summary = api.getYearSummary({ yearId: y.id });
+        if (summary.drafts.length) {
+          need(args.discardDrafts === true, `${summary.drafts.length} assessment${summary.drafts.length === 1 ? ' has' : 's have'} no saved results yet. Save or discard ${summary.drafts.length === 1 ? 'it' : 'them'} first.`);
+          const drafts = kvGet('drafts', {});
+          for (const d of summary.drafts) {
+            need(q('SELECT COUNT(*) AS n FROM results WHERE assessment_id = ?').get(d.id).n === 0, 'A draft has results');
+            q('DELETE FROM assessments WHERE id = ?').run(d.id);
+            delete drafts[d.id];
+          }
+          kvSet('drafts', drafts);
+          audit('drafts_discarded', y.id, { drafts: summary.drafts.map((d) => d.title) });
+        }
+        q("UPDATE academic_years SET status = 'completed' WHERE id = ?").run(y.id);
+        q("INSERT INTO year_events (id, year_id, action, reason, summary_json, at) VALUES (?, ?, 'complete', NULL, ?, ?)").run(uuidv7(), y.id, JSON.stringify(summary.counts), now());
+        audit('year_completed', y.id, Object.assign({ name: y.name }, summary.counts));
+        return { ok: true };
+      });
+    },
+
+    /** Reopen a completed year. Corrections then affect that year only (its own rules version). */
+    reopenYear(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'reopenYear', () => {
+        const y = year(args.yearId);
+        need(y, 'Academic year not found');
+        if (y.status === 'active') return { ok: true, noop: true };
+        const reason = optText(args.reason, 'Reason', 300);
+        q("UPDATE academic_years SET status = 'active' WHERE id = ?").run(y.id);
+        q("INSERT INTO year_events (id, year_id, action, reason, summary_json, at) VALUES (?, ?, 'reopen', ?, NULL, ?)").run(uuidv7(), y.id, reason, now());
+        audit('year_reopened', y.id, { name: y.name, reason });
+        return { ok: true };
+      });
+    },
+
+    /**
+     * New-year wizard, in one transaction (§8.2). Nothing is written before this call, so cancelling
+     * the wizard changes nothing. Only names (structure) and pupil identities + enrollments are
+     * copied: no assessments, results, XP, gold, levels or badges. Everyone starts at Level 1.
+     *   grades: [{ name, classes: [{ key, name, subjects: [name] }] }]
+     *   carryOver: { fromYearId, pupils: [{ pupilId, toKey }] } or null
+     */
+    startYear(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'startYear', () => {
+        need(profile(), 'No workspace yet');
+        const name = text(args.name, 'Academic year name', 40);
+        need(!q('SELECT 1 FROM academic_years WHERE name = ?').get(name), `There is already an academic year called "${name}"`);
+        const isDate = (d) => d == null || d === '' || (/^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z')));
+        need(isDate(args.startsOn) && isDate(args.endsOn), 'Dates must be valid dates');
+        const startsOn = args.startsOn || null, endsOn = args.endsOn || null;
+        need(!startsOn || !endsOn || startsOn < endsOn, 'The year must end after it starts');
+        const grades = Array.isArray(args.grades) ? args.grades : [];
+        need(grades.length <= 30, 'At most 30 grades');
+        const lower = (s) => String(s).trim().toLowerCase();
+        need(new Set(grades.map((g) => lower(g.name))).size === grades.length, 'Grade names must be different');
+        const t = now();
+        const id = uuidv7();
+        q("INSERT INTO academic_years (id, teacher_id, name, starts_on, ends_on, status, rules_version, created_at) VALUES (?, 1, ?, ?, ?, 'active', 1, ?)").run(id, name, startsOn, endsOn, t);
+        const classByKey = new Map();
+        let classes = 0, subjects = 0;
+        grades.forEach((g, gi) => {
+          const gid = uuidv7();
+          const gname = text(g.name, 'Grade', 40);
+          q('INSERT INTO grades (id, year_id, name, sort) VALUES (?, ?, ?, ?)').run(gid, id, gname, gi);
+          const cls = Array.isArray(g.classes) && g.classes.length ? g.classes : [{ key: 'auto-' + gi, name: null, subjects: [] }];
+          const names = cls.map((c) => optText(c.name, 'Section name', 60));
+          if (cls.length > 1) need(names.every(Boolean), `Every section in ${gname} needs a name when it has more than one`);
+          need(new Set(names.map((x) => lower(x || ''))).size === names.length, `Section names in ${gname} must be different`);
+          cls.forEach((c, ci) => {
+            const cid = uuidv7();
+            q('INSERT INTO classes (id, grade_id, name, sort) VALUES (?, ?, ?, ?)').run(cid, gid, names[ci], ci);
+            need(typeof c.key === 'string' && c.key && !classByKey.has(c.key), 'Each section needs its own key');
+            classByKey.set(c.key, cid);
+            classes++;
+            const subs = (Array.isArray(c.subjects) ? c.subjects : []).map((s) => text(s, 'Subject name', 60));
+            need(new Set(subs.map(lower)).size === subs.length, 'Subject names in a section must be different');
+            subs.forEach((s, si) => { q('INSERT INTO subjects (id, class_id, name, sort) VALUES (?, ?, ?, ?)').run(uuidv7(), cid, s, si); subjects++; });
+          });
+        });
+        let carried = 0;
+        const co = args.carryOver;
+        if (co && Array.isArray(co.pupils) && co.pupils.length) {
+          const from = year(co.fromYearId);
+          need(from, 'The year to carry pupils over from was not found');
+          const eligible = new Set(q('SELECT pupil_id FROM enrollments WHERE year_id = ? AND ended_at IS NULL').all(from.id).map((r) => r.pupil_id));
+          const seen = new Set();
+          for (const p of co.pupils) {
+            need(p && eligible.has(p.pupilId), `A pupil to carry over is not on a ${from.name} roster`);
+            need(!seen.has(p.pupilId), 'A pupil was listed twice');
+            seen.add(p.pupilId);
+            const cid = classByKey.get(p.toKey);
+            need(cid, 'Choose a section in the new year for every pupil carried over');
+            q('INSERT INTO enrollments (id, year_id, class_id, pupil_id, created_at) VALUES (?, ?, ?, ?, ?)').run(uuidv7(), id, cid, p.pupilId, t);
+            carried++;
+          }
+          audit('pupils_carried_over', id, { from: from.name, to: name, pupils: carried });
+        }
+        audit('year_created', id, { name, grades: grades.length, classes, subjects, pupilsCarriedOver: carried });
+        const first = classByKey.values().next().value;
+        if (first) kvSet('currentClass', first);
+        return { id, classId: first || null, pupils: carried };
+      });
+    },
+
+    /** Data & Backup → History: audit events, year events and score saves, newest first. */
+    getHistory(args) {
+      const limit = Math.min(1000, Math.max(1, Number((args && args.limit) || 300)));
+      const yearName = new Map(q('SELECT id, name FROM academic_years').all().map((y) => [y.id, y.name]));
+      const rows = [];
+      for (const r of q('SELECT action, year_id, details_json, at FROM audit_events ORDER BY at DESC, rowid DESC LIMIT ?').all(limit)) {
+        rows.push({ at: r.at, source: 'audit', action: r.action, year: yearName.get(r.year_id) || null, details: JSON.parse(r.details_json) });
+      }
+      for (const r of q(`SELECT e.request_id, MIN(e.at) AS at, COUNT(*) AS changes, a.title, a.id AS aid, g.year_id
+        FROM result_events e JOIN assessments a ON a.id = e.assessment_id JOIN subjects s ON s.id = a.subject_id JOIN classes c ON c.id = s.class_id JOIN grades g ON g.id = c.grade_id
+        GROUP BY e.request_id, e.assessment_id ORDER BY at DESC LIMIT ?`).all(limit)) {
+        rows.push({ at: r.at, source: 'scores', action: 'scores_saved', year: yearName.get(r.year_id) || null, details: { assessment: r.title, changes: r.changes } });
+      }
+      rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+      return rows.slice(0, limit);
+    },
+
     checkData() {
       const issues = [];
       const ic = q('PRAGMA integrity_check').get();

@@ -2,8 +2,14 @@
 
 A teacher-operated, RPG-style progress tracker for elementary classes, as an installable Windows app with a **local SQLite database**. It is installed per user, needs no admin rights, and runs fully offline. Nothing is sent to the internet.
 
-**Current version: 0.2.0-alpha.3 (Phase B, milestone M3)**
-- **What's new in M3:**
+**Current version: 0.2.0-alpha.4 (Phase B, milestone M4)**
+- **What's new in M4:**
+  - **Complete an academic year** (Classes & Pupils → Complete…): shows totals, lists unsaved drafts (save or discard them), and asks you to type the year's name. Everything is kept and becomes read-only; score entry shows the grid but can't change it.
+  - **Reopen** a completed year, with an optional reason. Corrections recalculate that year only; other years stay byte-identical.
+  - **New academic year wizard**: name and dates → copy the grades, sections and subjects of an earlier year (names only, editable, with a "next grade" suggestion) or start empty → carry pupils over (untick anyone leaving, choose each section's destination) or start with no pupils → review → create, in one transaction. Cancel changes nothing. Everyone starts at Level 1, 0 XP, 0 gold and no badges.
+  - **History** (Data & Backup → History): year events, carry-over, score saves and other changes, newest first, append-only.
+  - The "latest save" shown on the projector is now kept per year.
+- **From M3:**
   - Score entry: **Assessment details & actions**: rename any assessment (past reward history keeps its wording); category and date can change only before the first save.
   - **Archive** a saved assessment (its XP and gold are reversed, never deleted), **restore** it (awarded again exactly once), or **delete** a never-saved draft. Archived assessments and their results stay visible to the teacher.
   - **XP by subject** on each hero: all subjects add up to one level for the year.
@@ -18,14 +24,13 @@ A teacher-operated, RPG-style progress tracker for elementary classes, as an ins
   - An **empty first start** (no demo data).
   - A reviewed migration for 0.1 data.
 - **What comes next:**
-  - Year completion and carry-over (M4).
   - CSV pupil lists (M5).
 
 See `../docs/phase-b-plan-final.md`.
 
 ## For teachers: install
 
-1. Run `Classroom Quest Setup 0.2.0-alpha.3.exe`. It installs in a few seconds, with no questions asked.
+1. Run `Classroom Quest Setup 0.2.0-alpha.4.exe`. It installs in a few seconds, with no questions asked.
 2. Windows may show **"Windows protected your PC"** because the installer isn't code-signed yet. Click **More info → Run anyway**.
 3. Open **Classroom Quest** from the desktop or Start-menu shortcut.
 
@@ -131,16 +136,17 @@ Useful while developing:
 - **0.1 backups** can be restored; they then go through the migration review.
 - **Startup recovery:** if the database can't be read, the latest daily backup is offered, and the unreadable file is kept.
 
-## Verified (0.2.0-alpha.3)
+## Verified (0.2.0-alpha.4)
 
-- **Unit tests:** 91 pass, 0 fail. 6 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
+- **Unit tests:** 98 pass, 0 fail. 3 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
 - **Browser demo tests:** 10/10. The demo files are pinned and unchanged.
-- **Journey tests:** 10/10 on the real app, the real demo and the packaged build:
+- **Journey tests:** 11/11 on the real app, the real demo and the packaged build:
   - fresh install (empty workspace, setup through the form, keyboard entry, validation, paste, absent and excused, re-save without duplicates, correction, restart persistence)
   - 0.1 upgrade via the review screen (legacy label offered, XP preserved, make-up)
   - "Start fresh"
   - M2: unnamed single section, naming on adding a second, move with no reward rows, duplicate-name check, a second independent year, switching back, renaming
   - M3: rename, archive with inline confirmation (results still visible), restore, delete a draft, per-subject XP adding up to the one total, projector payload without score fields and refusing other requests
+  - M4: completing with the typed name and a draft, read-only grid, wizard cancel, copy as the next grade, carry-over with one pupil leaving, fresh start at Level 1, reopen with a reason, History
   - projector (no raw scores)
   - backup → change → restore with the older-backup confirmation; invalid file refused
   - renderer security (no Node, allow-listed calls only, navigation blocked)
@@ -163,7 +169,6 @@ Useful while developing:
 
 ## Known limitations
 
-- **Years can be created but not yet completed or carried over** (M4); a new year starts empty and its classes are set up on the Classes & Pupils screen.
 - **No CSV pupil lists yet** (M5); pupils are added by typing or pasting one name per line.
 - **Unsigned installer, no auto-update.**
 - **Not encrypted** (see Security).

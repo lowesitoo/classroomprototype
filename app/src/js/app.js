@@ -318,13 +318,15 @@
   }
   function maxError(draft) { return !(draft.max > 0) || !Number.isInteger(draft.max) ? 'Max score must be a whole number above 0' : null; }
 
+  const yearLocked = () => !!(state && state.context && state.context.yearStatus === 'completed');
+  const lockedNotice = () => `<div class="notice warn">${icon('shield')}<div><strong>${esc(state.context.yearName)} is completed and read-only.</strong> Scores can be viewed but not changed. <a class="link" href="#/year?id=${encodeURIComponent(state.context.yearId)}">Reopen the year</a> to make corrections.</div></div>`;
   const scores = {
     empty() {
       this.aId = null;
       return `${pageHead('Quick Score Entry', 'One grid for the whole class. Type a score, press <kbd>Enter</kbd> to move down.')}
       <section class="card"><h3>No assessments yet</h3><p class="muted">Create your first assessment for ${esc(state.classInfo.name)}.
       Each assessment belongs to one subject.</p></section>
-      ${quickNewForm(true)}
+      ${yearLocked() ? lockedNotice() : quickNewForm(true)}
       ${archivedList()}`;
     },
     html(route) {
@@ -353,8 +355,7 @@
         </div>
       </section>
 
-      ${quickNewForm(showNew)}
-      ${assessmentTools(a)}
+      ${yearLocked() ? lockedNotice() : quickNewForm(showNew) + assessmentTools(a)}
 
       ${a.finalized ? `<div class="notice">${icon('shield')} <div><strong>Correction mode.</strong> These results were already rewarded. Saving recalculates and posts only the <em>difference</em> to the ledger — rewards are never granted twice.</div></div>` : ''}
 
@@ -524,12 +525,17 @@
       });
 
       paint();
+      if (yearLocked()) { lockGrid(); return; }
       // Focus the first pupil now. (A delayed focus could fire after the teacher had already
       // moved down the grid and pull focus back to row 1 — the intermittent journey failure.)
       if (!a.finalized && !table.contains(document.activeElement)) focusRow(0);
     },
   };
 
+  function lockGrid() {
+    $$('#entry-table input, #entry-table select, #entry-table button, #max-in, #save-btn, #new-toggle, #archived-list [data-act="restore"]').forEach((el) => { el.disabled = true; });
+    const btn = $('#save-btn'); if (btn) btn.textContent = 'Read-only (year completed)';
+  }
   /** Send the grid to the main process, which validates it, saves it and calculates rewards. */
   async function saveResults(a, draft) {
     a = assessment(a.id); // state may have been reloaded since the screen opened
@@ -1164,7 +1170,7 @@
       const ext = b.external;
       const extNote = ext ? (ext.confirmed ? 'File found at this location.' : "Drive or folder not available right now; can't confirm the file still exists.") : '';
       return `
-      ${pageHead('Data &amp; Backup', 'Your classroom data is stored only on this computer. Nothing is sent to the internet.')}
+      ${pageHead('Data &amp; Backup', 'Your classroom data is stored only on this computer. Nothing is sent to the internet.', `<a class="btn btn-ghost" href="#/history" id="open-history">${icon('scroll')} History</a>`)}
       ${backupWarnings().map((w) => `<div class="notice ${w.level === 'bad' ? 'bad' : 'warn'}">${icon('shield')}<div>${esc(w.text)}</div></div>`).join('')}
       <div class="grid-2">
         <section class="card">
@@ -1437,12 +1443,13 @@
         <div class="card-head"><h3>${icon('scroll')} Academic years</h3></div>
         <div class="chips">${structure.map((y) => `<a class="chip-btn ${y.id === yearId ? 'on' : ''}" href="#/manage?year=${encodeURIComponent(y.id)}">${esc(y.name)}${y.status === 'completed' ? ' · completed' : ''}</a>`).join('')}</div>
         <div class="row">
-          <form class="inline-form" data-act="new-year"><label class="field"><span>New academic year</span><input name="name" maxlength="40" placeholder="e.g. AY 2027–2028" required></label><button class="btn btn-ghost btn-sm" type="submit">+ Create</button></form>
+          <a class="btn btn-primary btn-sm" href="#/newyear" id="new-year-btn">+ New academic year…</a>
+          <a class="btn btn-ghost btn-sm" href="#/year?id=${encodeURIComponent(ov.year.id)}" id="year-lifecycle">${locked ? 'Reopen ' + esc(ov.year.name) + '…' : 'Complete ' + esc(ov.year.name) + '…'}</a>
           ${locked ? '' : `<form class="inline-form" data-act="rename-year"><label class="field"><span>Rename ${esc(ov.year.name)}</span><input name="name" maxlength="40" value="${esc(ov.year.name)}" required></label><button class="btn btn-ghost btn-sm" type="submit">Rename</button></form>`}
         </div>
-        <p class="muted small">A new academic year starts empty: everyone begins at Level 1 with 0 XP and 0 gold. Copying pupils from an earlier year arrives with the new-year wizard.</p>
+        <p class="muted small">In a new academic year everyone begins at Level 1 with 0 XP and 0 gold. The wizard can copy the class structure and carry pupils over; nothing else is copied.</p>
       </section>
-      ${locked ? `<div class="notice warn">${icon('shield')}<div><strong>${esc(ov.year.name)} is completed and read-only.</strong> Reopen it to make changes.</div></div>` : ''}
+      ${locked ? `<div class="notice warn">${icon('shield')}<div><strong>${esc(ov.year.name)} is completed and read-only.</strong> <a class="link" href="#/year?id=${encodeURIComponent(ov.year.id)}">Reopen it</a> to make changes.</div></div>` : ''}
       <fieldset class="plain-fieldset" ${locked ? 'disabled' : ''}>
       <div class="manage-grades">
         ${ov.grades.filter((g) => !g.archived).map((g) => gradeCard(g, ov)).join('')}
@@ -1478,7 +1485,6 @@
         const rq = { requestId: newRequestId() };
         try {
           switch (form.dataset.act) {
-            case 'new-year': { const r = await call('createYear', Object.assign(rq, { name: f.name })); return done('Academic year created', '#/manage?year=' + encodeURIComponent(r.id)); }
             case 'rename-year': await call('renameYear', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Renamed');
             case 'profile': await call('updateProfile', Object.assign(rq, { displayName: f.displayName, schoolName: f.schoolName })); return done('Profile saved');
             case 'new-grade': await call('saveGrade', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Grade added');
@@ -1520,6 +1526,313 @@
           }
         } catch (e) { /* message already shown */ }
       }));
+    },
+  };
+
+  // =============================================================================
+  // Academic years: complete, reopen (M4, §8.2)
+  // =============================================================================
+  const yearscreen = {
+    sum: null,
+    html(route) {
+      const id = route.query.get('id') || state.context.yearId;
+      const s = this.fresh && this.sum && this.sum.year.id === id ? this.sum : null;
+      if (!s) return pageHead('Academic year', 'Loading…');
+      const y = s.year, c = s.counts;
+      const totals = `<ul class="year-totals">
+        <li><strong>${fmt(c.pupils)}</strong> pupils</li><li><strong>${fmt(c.classes)}</strong> sections</li>
+        <li><strong>${fmt(c.assessments)}</strong> saved assessments</li><li><strong>${fmt(c.results)}</strong> results</li>
+        <li><strong>${fmt(c.xp)}</strong> XP awarded</li><li><strong>${fmt(c.badges)}</strong> badges</li></ul>`;
+      const events = s.events.length ? `<h3>This year's history</h3><ul class="lines">${s.events.map((e) =>
+        `<li><strong>${e.action === 'complete' ? 'Completed' : 'Reopened'}</strong> <span class="muted">${fmtWhen(e.at)}${e.reason ? ' · ' + esc(e.reason) : ''}</span></li>`).join('')}</ul>` : '';
+      if (y.status === 'active') {
+        return `
+        ${pageHead(`Complete ${esc(y.name)}`, 'Finish the academic year. Nothing is deleted.')}
+        <section class="card">
+          <p>Everything in <strong>${esc(y.name)}</strong> is kept and becomes <strong>read-only</strong>: scores, rewards, levels and badges.
+          Other academic years are not affected. You can reopen it later if something needs correcting.</p>
+          ${totals}
+          ${s.drafts.length ? `<div class="notice warn">${icon('shield')}<div><strong>${s.drafts.length} assessment${s.drafts.length === 1 ? ' has' : 's have'} no saved results yet:</strong>
+            <ul>${s.drafts.map((d) => `<li>${esc(d.title)} <span class="muted small">${esc(d.className)}</span></li>`).join('')}</ul>
+            Save ${s.drafts.length === 1 ? 'it' : 'them'} in Quick Score Entry first, or discard ${s.drafts.length === 1 ? 'it' : 'them'} when completing.
+            <label class="check"><input type="checkbox" id="yc-discard"> Discard ${s.drafts.length === 1 ? 'this draft' : 'these drafts'}</label></div></div>` : ''}
+          <form id="year-complete" class="stack">
+            <label class="field"><span>Type <strong>${esc(y.name)}</strong> to confirm</span><input id="yc-name" autocomplete="off" required></label>
+            <div class="row-actions left"><button class="btn btn-primary" type="submit" id="yc-go" disabled>Complete ${esc(y.name)}</button>
+            <a class="btn btn-ghost" href="#/manage?year=${encodeURIComponent(y.id)}">Cancel</a></div>
+          </form>
+          ${events}
+        </section>`;
+      }
+      return `
+      ${pageHead(`Reopen ${esc(y.name)}`, 'Make corrections to a completed year.')}
+      <section class="card">
+        <p>Changes will affect <strong>${esc(y.name)} only</strong>. Rewards are recalculated with that year's own rules, so other years stay exactly as they are.
+        Every change made while it is reopened is recorded in the history.</p>
+        ${totals}
+        <form id="year-reopen" class="stack">
+          <label class="field"><span>Reason (optional)</span><input id="yr-reason" maxlength="300" placeholder="e.g. Late make-up quiz"></label>
+          <div class="row-actions left"><button class="btn btn-primary" type="submit" id="yr-go">Reopen ${esc(y.name)}</button>
+          <a class="btn btn-ghost" href="#/manage?year=${encodeURIComponent(y.id)}">Cancel</a></div>
+        </form>
+        ${events}
+      </section>`;
+    },
+    mount(route) {
+      const id = route.query.get('id') || state.context.yearId;
+      if (!this.fresh || !this.sum || this.sum.year.id !== id) {
+        call('getYearSummary', { yearId: id }).then((s) => { this.sum = s; this.fresh = true; render(); }).catch(() => {});
+        return;
+      }
+      this.fresh = false;
+      const y = this.sum.year;
+      const finish = async (msg) => {
+        this.sum = null; manage.ov = null;
+        await reloadFromHost();
+        toast(msg);
+        location.hash = '#/manage?year=' + encodeURIComponent(y.id);
+      };
+      const fc = $('#year-complete');
+      if (fc) {
+        const nameIn = $('#yc-name'), go = $('#yc-go'), discard = $('#yc-discard');
+        const check = () => { go.disabled = nameIn.value.trim() !== y.name || (discard && !discard.checked); };
+        nameIn.addEventListener('input', check);
+        if (discard) discard.addEventListener('change', check);
+        fc.addEventListener('submit', async (ev) => {
+          ev.preventDefault(); go.disabled = true;
+          try {
+            await call('completeYear', { requestId: newRequestId(), yearId: y.id, confirmName: nameIn.value, discardDrafts: !!(discard && discard.checked) });
+            await finish(`${y.name} is completed and read-only`);
+          } catch (e) { check(); }
+        });
+      }
+      const fr = $('#year-reopen');
+      if (fr) {
+        fr.addEventListener('submit', async (ev) => {
+          ev.preventDefault(); $('#yr-go').disabled = true;
+          try {
+            await call('reopenYear', { requestId: newRequestId(), yearId: y.id, reason: $('#yr-reason').value.trim() || undefined });
+            await finish(`${y.name} is open for corrections`);
+          } catch (e) { $('#yr-go').disabled = false; }
+        });
+      }
+    },
+  };
+
+  // =============================================================================
+  // New academic year wizard (M4, §8.2). Nothing is saved until the last step.
+  // =============================================================================
+  const STEPS = ['Name & dates', 'Classes', 'Pupils', 'Review'];
+  let wiz = null; // { step, name, startsOn, endsOn, structFrom, grades, pupilMode, pupilFrom, pupilOv, ticked:Set, target:{srcClassId: key} }
+  const nextNumber = (s) => String(s).replace(/(\d+)(?!.*\d)/, (n) => String(Number(n) + 1));
+  function suggestYearName() {
+    const last = structure[structure.length - 1];
+    // "AY 2026–2027" → "AY 2027–2028": both years in one replace, so the second can't hit the first's result.
+    return last && /\d{4}\D+\d{4}/.test(last.name) ? last.name.replace(/(\d{4})(\D+)(\d{4})/, (_, a, sep, b) => `${Number(a) + 1}${sep}${Number(b) + 1}`) : '';
+  }
+  function structureFrom(yearId) {
+    const y = structure.find((x) => x.id === yearId);
+    if (!y) return [];
+    return y.grades.map((g) => ({ name: g.name, classes: g.classes.map((c) => ({ key: 'k-' + c.id, from: c.id, name: c.name || '', subjects: c.subjects.map((s) => s.name) })) }));
+  }
+  const wizClasses = () => wiz.grades.flatMap((g) => g.classes.map((c) => ({ key: c.key, from: c.from, label: g.name + (c.name ? ' · ' + c.name : '') })));
+  function defaultTargets() {
+    const list = wizClasses();
+    const t = {};
+    if (!wiz.pupilOv) return t;
+    for (const g of wiz.pupilOv.grades) for (const c of g.classes) {
+      const same = list.find((x) => x.from === c.id);
+      t[c.id] = same ? same.key : (list[0] ? list[0].key : '');
+    }
+    return t;
+  }
+
+  const newyear = {
+    html() {
+      if (!wiz) {
+        const from = (structure.find((y) => y.id === state.context.yearId) || structure[structure.length - 1] || {}).id || '';
+        wiz = { step: 0, name: suggestYearName(), startsOn: '', endsOn: '', structMode: from ? 'copy' : 'empty', structFrom: from, grades: structureFrom(from),
+          pupilMode: from ? 'carry' : 'fresh', pupilFrom: from, pupilOv: null, ticked: null, target: {} };
+      }
+      const w = wiz;
+      const steps = `<ol class="wiz-steps">${STEPS.map((s, i) => `<li class="${i === w.step ? 'on' : i < w.step ? 'done' : ''}">${i + 1}. ${s}</li>`).join('')}</ol>`;
+      const nav = (nextLabel) => `<div class="row-actions left wiz-nav">
+        ${w.step > 0 ? '<button class="btn btn-ghost" type="button" data-wiz="back">← Back</button>' : ''}
+        <button class="btn btn-primary" type="button" data-wiz="next" id="wiz-next">${nextLabel || 'Next →'}</button>
+        <button class="btn btn-ghost" type="button" data-wiz="cancel" id="wiz-cancel">Cancel</button></div>`;
+      let body = '';
+      if (w.step === 0) {
+        body = `<div class="row">
+          <label class="field grow"><span>Name</span><input id="wz-name" maxlength="40" value="${esc(w.name)}" placeholder="e.g. AY 2027–2028"></label>
+          <label class="field"><span>Starts (optional)</span><input id="wz-start" type="date" value="${esc(w.startsOn)}"></label>
+          <label class="field"><span>Ends (optional)</span><input id="wz-end" type="date" value="${esc(w.endsOn)}"></label></div>${nav()}`;
+      } else if (w.step === 1) {
+        body = `
+          <label class="check"><input type="radio" name="wz-struct" value="empty" ${w.structMode === 'empty' ? 'checked' : ''}> Start with no grades (set them up later in Classes &amp; Pupils)</label>
+          <label class="check"><input type="radio" name="wz-struct" value="copy" ${w.structMode === 'copy' ? 'checked' : ''} ${structure.length ? '' : 'disabled'}> Copy the grades, sections and subjects of
+            <select id="wz-struct-from">${structure.map((y) => `<option value="${esc(y.id)}" ${y.id === w.structFrom ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select> (names only)</label>
+          ${w.structMode === 'copy' ? `
+            <div class="row-actions left"><button class="btn btn-ghost btn-sm" type="button" id="wz-next-grade">Suggest next grade names (e.g. Grade 4 → Grade 5)</button></div>
+            <div class="wiz-grades">${w.grades.map((g, gi) => `<div class="card wiz-grade">
+              <label class="field"><span>Grade</span><input data-g="${gi}" data-f="name" maxlength="40" value="${esc(g.name)}"></label>
+              ${g.classes.map((c, ci) => `<div class="wiz-class">
+                <label class="field"><span>Section${g.classes.length === 1 ? ' (optional)' : ''}</span><input data-g="${gi}" data-c="${ci}" data-f="name" maxlength="60" value="${esc(c.name)}"></label>
+                <label class="field grow"><span>Subjects (comma-separated)</span><input data-g="${gi}" data-c="${ci}" data-f="subjects" value="${esc(c.subjects.join(', '))}"></label></div>`).join('')}
+            </div>`).join('') || '<p class="muted">That year has no grades.</p>'}</div>` : ''}
+          ${nav()}`;
+      } else if (w.step === 2) {
+        const ov = w.pupilOv;
+        const targets = wizClasses();
+        const carry = w.pupilMode === 'carry';
+        body = `
+          <label class="check"><input type="radio" name="wz-pupils" value="carry" ${carry ? 'checked' : ''} ${targets.length ? '' : 'disabled'}> Carry pupils over from
+            <select id="wz-pupil-from">${structure.map((y) => `<option value="${esc(y.id)}" ${y.id === w.pupilFrom ? 'selected' : ''}>${esc(y.name)}</option>`).join('')}</select></label>
+          <label class="check"><input type="radio" disabled> Import a CSV pupil list <span class="muted small">(coming in a later update)</span></label>
+          <label class="check"><input type="radio" name="wz-pupils" value="fresh" ${carry ? '' : 'checked'}> Start with no pupils (add them later)</label>
+          ${!targets.length ? '<p class="muted small">Add at least one grade in the previous step to carry pupils over.</p>' : ''}
+          ${carry && !ov ? '<p class="muted">Loading pupils…</p>' : ''}
+          ${carry && ov ? `<p class="muted small">Untick anyone who is leaving. Choose where each section goes; the suggestions are only a starting point.</p>
+            <div class="wiz-carry">${ov.grades.flatMap((g) => g.classes.map((c) => ({ g, c }))).map(({ g, c }) => {
+              const list = ov.pupils.filter((p) => p.classId === c.id && !p.left);
+              if (!list.length) return '';
+              return `<div class="card wiz-src" data-src="${esc(c.id)}">
+                <div class="row"><strong class="grow">${esc(classLabelOf(g, c))}</strong>
+                  <label class="field"><span>Goes to</span><select data-target="${esc(c.id)}">${targets.map((t) => `<option value="${esc(t.key)}" ${w.target[c.id] === t.key ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></label></div>
+                <div class="wiz-pupils">${list.map((p) => `<label class="check"><input type="checkbox" data-pupil="${esc(p.id)}" ${w.ticked.has(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('')}</div>
+              </div>`;
+            }).join('')}</div>` : ''}
+          ${nav()}`;
+      } else {
+        const n = w.pupilMode === 'carry' && w.ticked ? w.ticked.size : 0;
+        const nClasses = w.structMode === 'copy' ? w.grades.reduce((k, g) => k + g.classes.length, 0) : 0;
+        body = `
+          <ul class="lines">
+            <li><strong>${esc(w.name)}</strong>${w.startsOn || w.endsOn ? ` <span class="muted">${esc(w.startsOn || '…')} to ${esc(w.endsOn || '…')}</span>` : ''}</li>
+            <li>${w.structMode === 'copy' ? `${w.grades.length} grade${w.grades.length === 1 ? '' : 's'}, ${nClasses} section${nClasses === 1 ? '' : 's'}: ${w.grades.map((g) => esc(g.name)).join(', ')}` : 'No grades yet'}</li>
+            <li>${n ? `${n} pupil${n === 1 ? '' : 's'} carried over` : 'No pupils yet'}</li>
+          </ul>
+          <div class="notice">${icon('shield')}<div><strong>Nothing else is copied:</strong> no assessments, results, XP, gold, levels or badges.
+            Everyone starts at <strong>Level 1 with 0 XP and 0 gold</strong>. Earlier years keep their own records and badges.</div></div>
+          ${nav('Create ' + esc(w.name))}`;
+      }
+      return `${pageHead('New academic year', 'Set up the next school year. Nothing is saved until you confirm on the last step.')}
+        <section class="card wizard">${steps}${body}</section>`;
+    },
+    mount() {
+      const w = wiz;
+      const view = $('#view');
+      const loadPupils = () => {
+        if (w.pupilMode !== 'carry' || !w.pupilFrom || (w.pupilOv && w.pupilOv.year.id === w.pupilFrom)) return;
+        call('getYearOverview', { yearId: w.pupilFrom }).then((ov) => {
+          w.pupilOv = ov;
+          w.ticked = new Set(ov.pupils.filter((p) => !p.left && p.classId).map((p) => p.id));
+          w.target = defaultTargets();
+          render({ keepScroll: true });
+        }).catch(() => {});
+      };
+      if (w.step === 2) loadPupils();
+      const onInput = (ev) => {
+        const el = ev.target;
+        if (el.id === 'wz-name') w.name = el.value;
+        if (el.id === 'wz-start') w.startsOn = el.value;
+        if (el.id === 'wz-end') w.endsOn = el.value;
+        if (el.dataset.g !== undefined) {
+          const g = w.grades[Number(el.dataset.g)];
+          if (el.dataset.c === undefined) g.name = el.value;
+          else if (el.dataset.f === 'name') g.classes[Number(el.dataset.c)].name = el.value;
+          else g.classes[Number(el.dataset.c)].subjects = el.value.split(',').map((x) => x.trim()).filter(Boolean);
+        }
+      };
+      const onChange = (ev) => {
+        const el = ev.target;
+        if (el.name === 'wz-struct') { w.structMode = el.value; w.grades = el.value === 'copy' ? structureFrom(w.structFrom) : []; w.target = defaultTargets(); render({ keepScroll: true }); }
+        if (el.id === 'wz-struct-from') { w.structFrom = el.value; w.grades = structureFrom(el.value); w.target = defaultTargets(); render({ keepScroll: true }); }
+        if (el.name === 'wz-pupils') { w.pupilMode = el.value; render({ keepScroll: true }); }
+        if (el.id === 'wz-pupil-from') { w.pupilFrom = el.value; w.pupilOv = null; render({ keepScroll: true }); }
+        if (el.dataset.target) w.target[el.dataset.target] = el.value;
+        if (el.dataset.pupil) { if (el.checked) w.ticked.add(el.dataset.pupil); else w.ticked.delete(el.dataset.pupil); }
+      };
+      // #view outlives each render: remove these listeners when the screen re-renders.
+      view.addEventListener('input', onInput);
+      view.addEventListener('change', onChange);
+      cleanups.push(() => { view.removeEventListener('input', onInput); view.removeEventListener('change', onChange); });
+      const ng = $('#wz-next-grade');
+      if (ng) ng.addEventListener('click', () => {
+        w.grades.forEach((g) => { g.name = nextNumber(g.name); g.classes.forEach((c) => { c.subjects = c.subjects.map(nextNumber); }); });
+        render({ keepScroll: true });
+      });
+      view.querySelectorAll('[data-wiz]').forEach((b) => b.addEventListener('click', async () => {
+        const act = b.dataset.wiz;
+        if (act === 'cancel') { wiz = null; location.hash = '#/manage'; return; }
+        if (act === 'back') { w.step--; render(); return; }
+        // next
+        if (w.step === 0) {
+          w.name = w.name.trim();
+          if (!w.name) { toast('Give the academic year a name'); return; }
+          if (structure.some((y) => y.name === w.name)) { toast(`There is already an academic year called "${w.name}"`); return; }
+          if (w.startsOn && w.endsOn && w.startsOn >= w.endsOn) { toast('The year must end after it starts'); return; }
+        }
+        if (w.step === 1) {
+          if (w.structMode === 'empty') w.grades = [];
+          if (w.grades.some((g) => !g.name.trim())) { toast('Every grade needs a name'); return; }
+          if (w.grades.some((g) => g.classes.length > 1 && g.classes.some((c) => !c.name.trim()))) { toast('Every section needs a name when a grade has more than one'); return; }
+          if (!wizClasses().length) w.pupilMode = 'fresh';
+          const keys = new Set(wizClasses().map((c) => c.key));
+          if (Object.values(w.target).some((k) => !keys.has(k))) w.target = defaultTargets();
+        }
+        if (w.step < STEPS.length - 1) { w.step++; render(); return; }
+        b.disabled = true;
+        const pupils = w.pupilMode === 'carry' && w.pupilOv ? w.pupilOv.pupils.filter((p) => w.ticked.has(p.id)).map((p) => ({ pupilId: p.id, toKey: w.target[p.classId] })) : [];
+        try {
+          const r = await call('startYear', { requestId: newRequestId(), name: w.name, startsOn: w.startsOn || undefined, endsOn: w.endsOn || undefined,
+            grades: w.grades.map((g) => ({ name: g.name.trim(), classes: g.classes.map((c) => ({ key: c.key, name: c.name.trim(), subjects: c.subjects })) })),
+            carryOver: pupils.length ? { fromYearId: w.pupilFrom, pupils } : null });
+          const name = w.name;
+          wiz = null; manage.ov = null;
+          await reloadFromHost();
+          toast(`${name} created${r.pupils ? ` with ${r.pupils} pupils` : ''}`);
+          if (r.classId) await switchClass(r.classId, '#/dashboard');
+          else location.hash = '#/manage?year=' + encodeURIComponent(r.id);
+        } catch (e) { b.disabled = false; }
+      }));
+    },
+  };
+
+  // =============================================================================
+  // History (Data & Backup → History, §8.3)
+  // =============================================================================
+  const HISTORY_TEXT = {
+    workspace_setup: (d) => `Workspace set up: ${esc(d.year)}, ${esc(d.grade)}${d.class ? ' · ' + esc(d.class) : ''}, ${d.pupils} pupils`,
+    year_created: (d) => `Academic year ${esc(d.name)} created${d.pupilsCarriedOver ? `, ${d.pupilsCarriedOver} pupils carried over` : ''}`,
+    year_renamed: (d) => `Academic year renamed${d.from ? ` from ${esc(d.from)}` : ''}${d.to ? ` to ${esc(d.to)}` : ''}`,
+    year_completed: (d) => `Academic year ${esc(d.name)} completed (${d.assessments} assessments, ${fmt(d.xp)} XP)`,
+    year_reopened: (d) => `Academic year ${esc(d.name)} reopened${d.reason ? ': ' + esc(d.reason) : ''}`,
+    pupils_carried_over: (d) => `${d.pupils} pupils carried over from ${esc(d.from)} to ${esc(d.to)}`,
+    drafts_discarded: (d) => `Unsaved drafts discarded: ${(d.drafts || []).map(esc).join(', ')}`,
+    scores_saved: (d) => `Scores saved for ${esc(d.assessment)} (${d.changes} change${d.changes === 1 ? '' : 's'})`,
+    edit_in_reopened_year: (d) => `Correction in a reopened year: ${esc(d.assessment)} (${d.changed} changes)`,
+    assessment_archived: (d) => `Assessment archived: ${esc(d.assessment)}`,
+    assessment_restored: (d) => `Assessment restored: ${esc(d.assessment)}`,
+    assessment_deleted: (d) => `Draft deleted: ${esc(d.assessment)}`,
+    assessment_renamed: (d) => `Assessment renamed from ${esc(d.from)} to ${esc(d.to)}`,
+    pupils_added: (d) => `${d.added} pupil${d.added === 1 ? '' : 's'} added to ${esc(d.class)}${d.skipped ? ` (${d.skipped} possible duplicates held back)` : ''}`,
+    pupil_edited: () => 'Pupil details edited',
+    migration_from_v1: () => 'Data updated from Classroom Quest 0.1 (the original file was kept)',
+  };
+  const history = {
+    rows: null,
+    html() {
+      if (!this.rows) return pageHead('History', 'Loading…');
+      const text = (r) => (HISTORY_TEXT[r.action] ? HISTORY_TEXT[r.action](r.details || {}) : esc(r.action.replace(/_/g, ' ')));
+      return `${pageHead('History', 'Everything that changed your records, newest first. History is append-only and can\'t be edited.',
+        '<a class="btn btn-ghost" href="#/data">← Data &amp; Backup</a>')}
+        <section class="card no-pad"><table class="table history-table"><thead><tr><th>When</th><th>Year</th><th>What happened</th></tr></thead>
+        <tbody>${this.rows.map((r) => `<tr data-action="${esc(r.action)}"><td class="nowrap">${fmtWhen(r.at)}</td><td>${esc(r.year || '—')}</td><td>${text(r)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing yet.</td></tr>'}</tbody></table></section>`;
+    },
+    mount() {
+      // Each visit reloads once; the render that follows the load keeps it.
+      if (this.fresh) { this.fresh = false; return; }
+      call('getHistory', { limit: 300 }).then((rows) => { this.rows = rows; this.fresh = true; render(); }).catch(() => {});
     },
   };
 
@@ -1621,7 +1934,8 @@
   }
 
   // ---- Router -------------------------------------------------------------------
-  const routes = { dashboard, scores, rewards, heroes, display, data, setup, migrate, manage };
+  const routes = { dashboard, scores, rewards, heroes, display, data, setup, migrate, manage, year: yearscreen, newyear, history };
+  const NAV_OF = { year: 'manage', newyear: 'manage', history: 'data' }; // sub-screens highlight their parent
   function parseHash() {
     if (startup && startup.state === 'setup') return { name: 'setup', arg: null, query: new URLSearchParams() };
     if (startup && startup.state === 'migration') return { name: 'migrate', arg: null, query: new URLSearchParams() };
@@ -1640,13 +1954,13 @@
     paintContext();
     paintContextBar();
     document.body.classList.toggle('year-completed', !!(state && state.context && state.context.yearStatus === 'completed'));
-    $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name));
+    $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === (NAV_OF[r.name] || r.name)));
     const view = $('#view');
     view.innerHTML = routes[r.name].html(r);
     if (routes[r.name].mount) routes[r.name].mount(r);
     if (opts && opts.keepScroll) window.scrollTo(0, y);
     else if (!(r.name === 'heroes' && r.arg)) window.scrollTo(0, 0);
-    document.title = { dashboard: 'Dashboard', scores: 'Score Entry', rewards: 'Automatic Rewards', heroes: 'Heroes', display: 'Classroom Display', data: 'Data & Backup', setup: 'Welcome', migrate: 'Update your data', manage: 'Classes & Pupils' }[r.name] + ' · Classroom Quest';
+    document.title = { dashboard: 'Dashboard', scores: 'Score Entry', rewards: 'Automatic Rewards', heroes: 'Heroes', display: 'Classroom Display', data: 'Data & Backup', setup: 'Welcome', migrate: 'Update your data', manage: 'Classes & Pupils', year: 'Academic Year', newyear: 'New Academic Year', history: 'History' }[r.name] + ' · Classroom Quest';
   }
 
   window.addEventListener('hashchange', () => render());
