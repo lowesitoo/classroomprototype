@@ -32,11 +32,11 @@ async function route(page, hash, check) {
   await H.waitFor(() => page.eval(check), 'route ' + hash);
 }
 /** Complete first-run setup through the real form. */
-async function setupThroughUi(page, pupils) {
+async function setupThroughUi(page, pupils, section) {
   await H.waitFor(() => page.eval(`!!document.querySelector('#setup-form')`), 'setup screen');
   await page.eval(`(() => {
     const set = (id, v) => { const el = document.querySelector(id); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); };
-    set('#su-teacher', 'Teacher Test'); set('#su-grade', 'Grade 4'); set('#su-class', 'Archimedes');
+    set('#su-teacher', 'Teacher Test'); set('#su-grade', 'Grade 4'); set('#su-class', ${JSON.stringify(section === undefined ? 'Archimedes' : section)});
     document.querySelector('[data-subject="Math"]').click(); document.querySelector('[data-subject="English"]').click();
     set('#su-pupils', ${JSON.stringify(pupils.join('\n'))});
     document.querySelector('#su-create').click(); return 1; })()`);
@@ -126,6 +126,82 @@ test('fresh install: empty workspace, setup, keyboard score entry, no duplicate 
   await H.waitFor(() => page.eval('!!CQ.state'), 'loaded');
   assert.deepEqual(await page.eval(snapshotJs), final, 'everything persisted across restart');
   assert.ok(fs.readdirSync(path.join(dir, 'backups')).some((f) => f.startsWith('auto-')), 'daily backup made');
+  assert.deepEqual(page.errors(), []);
+});
+
+/** Fill and submit the first form matching selector on the Classes & Pupils screen. */
+async function submitForm(page, selector, values) {
+  await page.eval(`(() => { const f = document.querySelector(${JSON.stringify(selector)});
+    if (!f) throw new Error('form not found: ' + ${JSON.stringify(selector)});
+    const d = f.closest('details'); if (d) d.open = true;
+    for (const [k, v] of Object.entries(${JSON.stringify(values)})) { f.elements[k].value = v; }
+    f.requestSubmit(); return 1; })()`);
+}
+const ctxOptions = (page) => page.eval(`[...document.querySelectorAll('#ctx-class option')].map((o) => o.textContent)`);
+
+test('M2: sections, class move, duplicate check, second year and switching through the Classes & Pupils screen', { skip, timeout: 150000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes'], '');
+  assert.equal(await page.eval('CQ.state.classInfo.name'), 'Grade 4', 'blank section name allowed for a single class');
+  assert.match(await page.eval(`document.querySelector('#context-bar').innerText`), /AY 20\d\d–20\d\d/);
+
+  // A score for Ana, so a later move can be checked against her rewards.
+  await createQuiz(page, 'Quiz M2');
+  const ana = await page.eval(`CQ.state.students.find((p) => p.firstName === 'Ana').id`);
+  await focusRow(page, ana); await page.type('15');
+  await saveGrid(page);
+  const ledger = await page.eval('CQ.state.ledger.length');
+  const anaXp = await page.eval(`Engine.totals(CQ.state, '${ana}').xp`);
+
+  // Second section: the existing (unnamed) one must be named too.
+  await route(page, '#/manage', `!!document.querySelector('.grade-card form[data-act="new-class"]')`);
+  assert.equal(await page.eval(`!!document.querySelector('form[data-act="new-class"] input[name="firstClassName"]')`), true, 'asks for the first section name');
+  await submitForm(page, 'form[data-act="new-class"]', { name: 'Galileo', firstClassName: 'Archimedes' });
+  await H.waitFor(async () => JSON.stringify(await ctxOptions(page)) === JSON.stringify(['Grade 4 · Archimedes', 'Grade 4 · Galileo']), 'two named sections in the context bar');
+
+  // Move Ana to Galileo (D11): no reward rows.
+  await route(page, '#/manage', `!!document.querySelector('form[data-act="move-pupil"]')`);
+  await submitForm(page, `form[data-act="move-pupil"][data-id="${ana}"]`, {});
+  await H.waitFor(() => page.eval(`!CQ.state.students.some((p) => p.id === '${ana}')`), 'Ana left the Archimedes roster');
+  assert.equal(await page.eval('CQ.state.ledger.length'), ledger, 'moving posted no reward rows');
+  const galileo = await page.eval(`[...document.querySelectorAll('#ctx-class option')].find((o) => o.textContent.endsWith('Galileo')).value`);
+  await page.eval(`(() => { const s = document.querySelector('#ctx-class'); s.value = '${galileo}'; s.dispatchEvent(new Event('change')); return 1; })()`);
+  await H.waitFor(() => page.eval(`CQ.state.context.className === 'Galileo'`), 'Galileo open');
+  assert.equal(await page.eval(`Engine.totals(CQ.state, '${ana}').xp`), anaXp, 'her progression for the year is unchanged');
+
+  // Duplicate names are held back until confirmed.
+  await route(page, '#/manage', `!!document.querySelector('form[data-act="add-pupils"]')`);
+  await submitForm(page, 'form[data-act="add-pupils"]', { names: 'Dan Lim\nBen Cruz' });
+  await H.waitFor(() => page.eval(`!!document.querySelector('[data-act="add-anyway"]')`), 'duplicate held back');
+  assert.match(await page.eval(`document.querySelector('[data-act="add-anyway"]').closest('.notice').innerText`), /Ben Cruz/);
+  await page.eval(`document.querySelector('[data-act="add-anyway"]').click(), 1`);
+  await H.waitFor(() => page.eval(`CQ.state.students.filter((p) => p.firstName === 'Ben').length === 1 && CQ.state.students.some((p) => p.firstName === 'Dan')`), 'added to Galileo');
+
+  // Second academic year with the same names: independent.
+  await route(page, '#/manage', `!!document.querySelector('form[data-act="new-year"]')`);
+  await submitForm(page, 'form[data-act="new-year"]', { name: 'AY 2099–2100' });
+  await H.waitFor(() => page.eval(`location.hash.includes('year=') && !!document.querySelector('form[data-act="new-grade"]') && !document.querySelector('.class-row')`), 'new year screen');
+  await submitForm(page, 'form[data-act="new-grade"]', { name: 'Grade 4' });
+  await H.waitFor(() => page.eval(`!!document.querySelector('form[data-act="new-subject"]')`), 'grade added');
+  await submitForm(page, 'form[data-act="new-subject"]', { name: 'Math 4' });
+  await H.waitFor(() => page.eval(`!!document.querySelector('.subj-chip') && document.querySelector('.subj-chip').innerText.includes('Math 4')`), 'subject added');
+  await page.eval(`document.querySelector('button[data-act="open-class"]').click(), 1`);
+  await H.waitFor(() => page.eval(`CQ.state.context.yearName === 'AY 2099–2100'`), 'switched to the new year');
+  assert.equal(await page.eval('CQ.state.assessments.length + CQ.state.ledger.length + CQ.state.students.length'), 0, 'new year starts empty');
+  assert.match(await page.eval(`document.querySelector('#ctx-year').selectedOptions[0].textContent`), /2099/);
+
+  // Back to the first year through the context bar: everything is still there.
+  await page.eval(`(() => { const s = document.querySelector('#ctx-year'); s.value = s.options[0].value; s.dispatchEvent(new Event('change')); return 1; })()`);
+  await H.waitFor(() => page.eval(`CQ.state.context.yearName !== 'AY 2099–2100' && CQ.state.ledger.length === ${ledger}`), 'first year intact');
+
+  // Renaming a section changes no records.
+  await route(page, '#/manage', `!!document.querySelector('form[data-act="rename-class"]')`);
+  await submitForm(page, 'form[data-act="rename-class"]', { name: 'Sampaguita' });
+  await H.waitFor(async () => (await ctxOptions(page)).some((o) => o.endsWith('Sampaguita')), 'renamed');
+  assert.equal(await page.eval('CQ.state.ledger.length'), ledger);
   assert.deepEqual(page.errors(), []);
 });
 

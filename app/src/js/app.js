@@ -38,6 +38,7 @@
   }
   async function reloadFromHost() {
     state = await host.call('getClassView', {});
+    structure = await host.call('getContext', {});
   }
 
   // ---- helpers ----------------------------------------------------------------
@@ -132,7 +133,7 @@
     html() {
       const ci = state.classInfo;
       const sums = state.students.map((s) => summary(s.id));
-      const avgLevel = sums.reduce((n, x) => n + x.level, 0) / sums.length;
+      const avgLevel = sums.length ? sums.reduce((n, x) => n + x.level, 0) / sums.length : 0; // empty class: 0, not NaN
       const since = periodStart();
       const badgeCount = Object.values(state.achievements).reduce((n, o) => n + Object.keys(o).length, 0);
       const txp = termXp();
@@ -161,8 +162,8 @@
         <div class="hero-text">
           <span class="eyebrow">Class Quest</span>
           <h2>${esc(ci.quest.name)}</h2>
-          <p>Every pupil's XP this quarter powers the class goal. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
-          <div class="quest-bar" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(txp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
+          <p>Every pupil's XP this academic year powers the class goal. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
+          <div class="quest-bar ${questPct < 45 ? 'low' : ''}" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(txp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
         </div>
         <div class="hero-party">${state.students.slice().sort((a, b) => summary(b.id).level - summary(a.id).level).slice(0, 5).map((s, i) => `<div class="party-${i}">${charOf(s, 96)}</div>`).join('')}</div>
       </section>
@@ -170,7 +171,7 @@
       <section class="stat-row">
         ${statCard('users', 'Pupils', state.students.length, 'in ' + esc(ci.name))}
         ${statCard('shield', 'Average level', avgLevel.toFixed(1), sums.filter((x) => x.level >= 5).length + ' pupils at Level 5+')}
-        ${statCard('gem', 'XP earned this quarter', fmt(txp), fmt(state.students.reduce((n, s) => n + recentXp(s.id, since), 0)) + ' in the last 14 days')}
+        ${statCard('gem', 'XP earned this year', fmt(txp), fmt(state.students.reduce((n, s) => n + recentXp(s.id, since), 0)) + ' in the last 14 days')}
         ${statCard('badge', 'Badges earned', badgeCount, 'across ' + E.ACHIEVEMENTS.length + ' achievement types')}
       </section>
 
@@ -180,7 +181,8 @@
           ${pending.length ? `<ul class="pending-list">${pending.map((a) => `
             <li><div><strong>${esc(a.title)}</strong><div class="muted small">${subjectChip(a.subject)} ${esc(a.category)} · ${a.kind === 'activity' ? 'completion' : 'out of ' + a.max} · ${fmtDate(a.date + 'T12:00:00')}</div></div>
             <a class="btn btn-primary btn-sm" href="#/scores?a=${a.id}">Enter ${a.kind === 'activity' ? 'completion' : 'scores'} →</a></li>`).join('')}</ul>`
-            : '<p class="muted">Everything is entered. Create a quick assessment to add more.</p>'}
+            : state.assessments.length ? '<p class="muted">Everything is entered. Create a quick assessment to add more.</p>'
+              : '<p class="muted">No assessments yet. <a class="link" href="#/scores?new=1">Create your first assessment</a>.</p>'}
         </section>
         <section class="card">
           <div class="card-head"><h3>${icon('spark')} Recent level-ups &amp; achievements</h3><a href="#/rewards" class="link">Reward log →</a></div>
@@ -210,7 +212,7 @@
           <ul class="people">${excellence.map((x) => personRow(x.s, `<span class="pill pill-gold">${E.fmtPct(x.avg)}</span>`)).join('')}</ul>
         </section>
         <section class="card">
-          <h3>${icon('up')} Most improved</h3><p class="muted small">Latest 2 results vs. first 2 this quarter.</p>
+          <h3>${icon('up')} Most improved</h3><p class="muted small">Latest 2 results vs. first 2 this year.</p>
           <ul class="people">${improved.map((x) => personRow(x.s, `<span class="pill pill-green">+${Math.round(x.gain * 100)} pts</span>`)).join('') || '<li class="muted">No big jumps yet.</li>'}</ul>
         </section>
         <section class="card card-private">
@@ -530,6 +532,9 @@
     return r;
   }
   function quickNewForm(show) {
+    if (!(state.context.subjects || []).length) {
+      return `<section class="card"><p>This class has no subjects yet. <a class="link" href="#/manage">Add a subject in Classes &amp; Pupils</a> first.</p></section>`;
+    }
     return `
       <form class="card quick-new ${show ? '' : 'hidden'}" id="quick-new">
         <h3>New quick assessment</h3>
@@ -551,7 +556,9 @@
   function bindQuickNew() {
     const toggle = $('#new-toggle');
     if (toggle) toggle.addEventListener('click', () => { $('#quick-new').classList.toggle('hidden'); $('#qn-title').focus(); });
-    $('#quick-new').addEventListener('submit', async (ev) => {
+    const form = $('#quick-new');
+    if (!form) return; // class has no subjects yet
+    form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const kind = $('#qn-kind').value;
       const max = Number($('#qn-max').value);
@@ -841,7 +848,7 @@
         <div class="d-stars" aria-hidden="true"></div>
         <header class="d-head">
           <div class="d-crest">${A.star(20, 20, 18, '#f5c542').replace('<polygon', '<svg viewBox="0 0 40 40" width="46" height="46"><polygon') + '</svg>'}</div>
-          <div><h1>${esc(ci.name)}</h1><p>Our adventure this quarter</p></div>
+          <div><h1>${esc(ci.name)}</h1><p>Our adventure in ${esc(state.context.yearName)}</p></div>
           <div class="d-quest">
             <div class="d-quest-top"><span>Class Quest · <strong>${esc(ci.quest.name)}</strong></span><span>${questPct}%</span></div>
             <div class="d-quest-bar"><div style="width:${questPct}%"></div></div>
@@ -1271,8 +1278,252 @@
     },
   };
 
+  // =============================================================================
+  // Context bar: which academic year and class is open (M2)
+  // =============================================================================
+  let structure = []; // getContext(): years → grades → classes → subjects
+  function yearHue(id) { let h = 7; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
+  const classLabelOf = (g, c) => g.name + (c.name ? ' · ' + c.name : '');
+  function paintContextBar() {
+    const bar = $('#context-bar');
+    if (!bar) return;
+    if (!state || !startup || startup.state !== 'ready' || IS_DISPLAY_WINDOW) { bar.innerHTML = ''; bar.hidden = true; return; }
+    bar.hidden = false;
+    const ctx = state.context;
+    const yr = structure.find((y) => y.id === ctx.yearId);
+    const classes = yr ? yr.grades.flatMap((g) => g.classes.map((c) => ({ id: c.id, label: classLabelOf(g, c) }))) : [];
+    bar.style.setProperty('--year-hue', yearHue(ctx.yearId));
+    bar.innerHTML = `
+      <span class="ctx-dot" aria-hidden="true"></span>
+      <label class="ctx-field"><span>Academic year</span><select id="ctx-year">${structure.map((y) =>
+        `<option value="${esc(y.id)}" ${y.id === ctx.yearId ? 'selected' : ''}>${esc(y.name)}${y.status === 'completed' ? ' (completed)' : ''}</option>`).join('')}</select></label>
+      <span class="ctx-sep" aria-hidden="true">›</span>
+      <label class="ctx-field"><span>Class</span><select id="ctx-class">${classes.map((c) =>
+        `<option value="${esc(c.id)}" ${c.id === ctx.classId ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}</select></label>
+      ${ctx.yearStatus === 'completed' ? '<span class="ctx-badge">Completed · read-only</span>' : ''}
+      <span class="ctx-teacher">${icon('users')} ${esc(state.classInfo.teacher)}</span>`;
+    $('#ctx-class').addEventListener('change', (ev) => switchClass(ev.target.value));
+    $('#ctx-year').addEventListener('change', (ev) => {
+      const y = structure.find((x) => x.id === ev.target.value);
+      const first = y && y.grades.flatMap((g) => g.classes)[0];
+      if (first) switchClass(first.id);
+      else { location.hash = '#/manage?year=' + encodeURIComponent(ev.target.value); toast('This academic year has no grades yet. Add one below.'); }
+    });
+  }
+  async function switchClass(classId, toHash) {
+    await call('selectClass', { classId });
+    await reloadFromHost();
+    if (toHash) location.hash = toHash;
+    render();
+  }
+
+  // =============================================================================
+  // Classes & Pupils: years, grades, sections, subjects, pupils (M2)
+  // =============================================================================
+  let manageNote = null; // feedback after adding pupils (e.g. skipped duplicates)
+  const manage = {
+    ov: null,
+    yearOf(route) { return route.query.get('year') || state.context.yearId; },
+    html(route) {
+      const yearId = this.yearOf(route);
+      const ov = this.ov && this.ov.year.id === yearId ? this.ov : null;
+      if (!ov) return `${pageHead('Classes &amp; Pupils', 'Loading…')}`;
+      const locked = ov.year.status === 'completed';
+      const allClasses = ov.grades.flatMap((g) => g.classes.filter((c) => !c.archived).map((c) => ({ g, c, label: classLabelOf(g, c) })));
+      const selId = route.query.get('class') || (allClasses.some((x) => x.c.id === state.context.classId) ? state.context.classId : allClasses[0] && allClasses[0].c.id);
+      const sel = allClasses.find((x) => x.c.id === selId);
+      const p = profileCard();
+      return `
+      ${pageHead('Classes &amp; Pupils', 'Set up the grades, sections, subjects and pupils for each academic year. Renaming never changes recorded scores or rewards.')}
+      <section class="card">
+        <div class="card-head"><h3>${icon('scroll')} Academic years</h3></div>
+        <div class="chips">${structure.map((y) => `<a class="chip-btn ${y.id === yearId ? 'on' : ''}" href="#/manage?year=${encodeURIComponent(y.id)}">${esc(y.name)}${y.status === 'completed' ? ' · completed' : ''}</a>`).join('')}</div>
+        <div class="row">
+          <form class="inline-form" data-act="new-year"><label class="field"><span>New academic year</span><input name="name" maxlength="40" placeholder="e.g. AY 2027–2028" required></label><button class="btn btn-ghost btn-sm" type="submit">+ Create</button></form>
+          ${locked ? '' : `<form class="inline-form" data-act="rename-year"><label class="field"><span>Rename ${esc(ov.year.name)}</span><input name="name" maxlength="40" value="${esc(ov.year.name)}" required></label><button class="btn btn-ghost btn-sm" type="submit">Rename</button></form>`}
+        </div>
+        <p class="muted small">A new academic year starts empty: everyone begins at Level 1 with 0 XP and 0 gold. Copying pupils from an earlier year arrives with the new-year wizard.</p>
+      </section>
+      ${locked ? `<div class="notice warn">${icon('shield')}<div><strong>${esc(ov.year.name)} is completed and read-only.</strong> Reopen it to make changes.</div></div>` : ''}
+      <fieldset class="plain-fieldset" ${locked ? 'disabled' : ''}>
+      <div class="manage-grades">
+        ${ov.grades.filter((g) => !g.archived).map((g) => gradeCard(g, ov)).join('')}
+        <section class="card grade-card add-grade">
+          <form class="inline-form" data-act="new-grade"><label class="field"><span>Add a grade to ${esc(ov.year.name)}</span><input name="name" maxlength="40" placeholder="e.g. Grade 5" required></label><button class="btn btn-primary btn-sm" type="submit">+ Grade</button></form>
+          ${ov.grades.some((g) => g.archived) ? `<p class="muted small">Hidden grades: ${ov.grades.filter((g) => g.archived).map((g) => `${esc(g.name)} <button type="button" class="link-btn" data-act="unhide" data-kind="grade" data-id="${esc(g.id)}">show again</button>`).join(' · ')}</p>` : ''}
+        </section>
+      </div>
+      ${sel ? pupilsPanel(sel, ov, allClasses) : ''}
+      </fieldset>
+      ${p}`;
+    },
+    mount(route) {
+      const yearId = this.yearOf(route);
+      if (!this.ov || this.ov.year.id !== yearId) {
+        call('getYearOverview', { yearId }).then((ov) => { this.ov = ov; render({ keepScroll: true }); }).catch(() => {});
+        return;
+      }
+      const view = $('#view');
+      const done = async (msg, hash) => {
+        this.ov = null;
+        await reloadFromHost();
+        if (hash) location.hash = hash;
+        render({ keepScroll: !hash });
+        if (msg) toast(msg);
+      };
+      const ov = this.ov;
+      const selClass = () => (($('[data-pupils-class]') || {}).dataset || {}).pupilsClass;
+      view.querySelectorAll('form[data-act]').forEach((form) => form.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const f = Object.fromEntries(new FormData(form).entries());
+        const id = form.dataset.id;
+        const rq = { requestId: newRequestId() };
+        try {
+          switch (form.dataset.act) {
+            case 'new-year': { const r = await call('createYear', Object.assign(rq, { name: f.name })); return done('Academic year created', '#/manage?year=' + encodeURIComponent(r.id)); }
+            case 'rename-year': await call('renameYear', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Renamed');
+            case 'profile': await call('updateProfile', Object.assign(rq, { displayName: f.displayName, schoolName: f.schoolName })); return done('Profile saved');
+            case 'new-grade': await call('saveGrade', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Grade added');
+            case 'rename-grade': await call('saveGrade', Object.assign(rq, { gradeId: id, name: f.name })); return done('Renamed');
+            case 'new-class': await call('saveClass', Object.assign(rq, { gradeId: id, name: f.name, firstClassName: f.firstClassName })); return done('Section added');
+            case 'rename-class': await call('saveClass', Object.assign(rq, { classId: id, name: f.name })); return done('Renamed');
+            case 'new-subject': await call('saveSubject', Object.assign(rq, { classId: id, name: f.name })); return done('Subject added');
+            case 'rename-subject': await call('saveSubject', Object.assign(rq, { subjectId: id, name: f.name })); return done('Renamed');
+            case 'add-pupils': {
+              const names = String(f.names || '').split('\n').map((x) => x.trim()).filter(Boolean);
+              const r = await call('addPupils', Object.assign(rq, { classId: selClass(), pupils: names }));
+              manageNote = r.skipped.length ? { classId: selClass(), skipped: r.skipped } : null;
+              return done(`${r.added} pupil${r.added === 1 ? '' : 's'} added`);
+            }
+            case 'edit-pupil': await call('savePupil', Object.assign(rq, { pupil: { id, firstName: f.firstName, lastName: f.lastName, displayName: f.displayName } })); return done('Pupil saved');
+            case 'move-pupil': await call('movePupil', Object.assign(rq, { pupilId: id, toClassId: f.toClassId })); return done('Pupil moved. Their earlier results stay with the assessments they were given in.');
+            case 'enroll-existing': await call('enrollPupil', Object.assign(rq, { pupilId: f.pupilId, classId: selClass() })); return done('Pupil added to this section');
+            default: return undefined;
+          }
+        } catch (e) { /* message already shown */ }
+      }));
+      view.querySelectorAll('button[data-act]').forEach((btn) => btn.addEventListener('click', async () => {
+        const rq = { requestId: newRequestId() };
+        const id = btn.dataset.id;
+        try {
+          switch (btn.dataset.act) {
+            case 'hide': await call('setArchived', Object.assign(rq, { kind: btn.dataset.kind, id, archived: true })); return done('Hidden. Records are kept.');
+            case 'unhide': await call('setArchived', Object.assign(rq, { kind: btn.dataset.kind, id, archived: false })); return done('Shown again');
+            case 'open-class': return switchClass(id, '#/dashboard');
+            case 'leave': await call('leaveClass', Object.assign(rq, { yearId: ov.year.id, pupilId: id })); return done('Removed from the section. Their records are kept; you can add them back.');
+            case 'rejoin': await call('enrollPupil', Object.assign(rq, { pupilId: id, classId: selClass() })); return done('Pupil added back');
+            case 'add-anyway': {
+              const r = await call('addPupils', Object.assign(rq, { classId: manageNote.classId, pupils: manageNote.skipped, allowDuplicates: true }));
+              manageNote = null;
+              return done(`${r.added} added`);
+            }
+            case 'dismiss-note': manageNote = null; return render({ keepScroll: true });
+            default: return undefined;
+          }
+        } catch (e) { /* message already shown */ }
+      }));
+    },
+  };
+
+  function profileCard() {
+    return `<section class="card">
+      <h3>${icon('users')} Your profile</h3>
+      <form class="row" data-act="profile">
+        <label class="field grow"><span>Your name</span><input name="displayName" maxlength="80" value="${esc(state.classInfo.teacher)}" required></label>
+        <label class="field grow"><span>School (optional)</span><input name="schoolName" maxlength="120" value="${esc(state.classInfo.school || '')}"></label>
+        <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Save profile</button></div>
+      </form>
+      <p class="muted small">This workspace belongs to this Windows account. Everyone who uses this Windows account shares it.</p>
+    </section>`;
+  }
+
+  function gradeCard(g, ov) {
+    const visible = g.classes.filter((c) => !c.archived);
+    const single = visible.length === 1 && !visible[0].name;
+    return `<section class="card grade-card">
+      <div class="card-head"><h3>${icon('shield')} ${esc(g.name)}</h3>
+        <span class="row-actions">
+          <details class="mini"><summary>Rename</summary><form class="inline-form" data-act="rename-grade" data-id="${esc(g.id)}"><input name="name" maxlength="40" value="${esc(g.name)}" required aria-label="Grade name"><button class="btn btn-ghost btn-sm" type="submit">Save</button></form></details>
+          <button type="button" class="link-btn" data-act="hide" data-kind="grade" data-id="${esc(g.id)}">Hide</button>
+        </span></div>
+      ${visible.map((c) => classRow(g, c, visible.length, ov.year.id)).join('')}
+      <details class="mini add-section"><summary>+ Add a section to ${esc(g.name)}</summary>
+        <form class="row" data-act="new-class" data-id="${esc(g.id)}">
+          <label class="field grow"><span>New section name</span><input name="name" maxlength="60" placeholder="e.g. Galileo" required></label>
+          ${single ? `<label class="field grow"><span>Name for the existing section</span><input name="firstClassName" maxlength="60" placeholder="e.g. Archimedes" required></label>` : ''}
+          <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Add section</button></div>
+        </form>
+        ${single ? '<p class="muted small">A grade with more than one section needs a name for every section, so they can be told apart.</p>' : ''}
+      </details>
+      ${g.classes.some((c) => c.archived) ? `<p class="muted small">Hidden sections: ${g.classes.filter((c) => c.archived).map((c) => `${esc(c.name || 'unnamed')} <button type="button" class="link-btn" data-act="unhide" data-kind="class" data-id="${esc(c.id)}">show again</button>`).join(' · ')}</p>` : ''}
+    </section>`;
+  }
+
+  function classRow(g, c, siblings, yearId) {
+    const subjects = c.subjects.filter((s) => !s.archived);
+    return `<div class="class-row">
+      <div class="class-head">
+        <strong>${c.name ? esc(c.name) : '<span class="muted">No section name</span>'}</strong>
+        <span class="muted small">${c.pupils} pupil${c.pupils === 1 ? '' : 's'}</span>
+        <span class="row-actions">
+          <a class="link" href="#/manage?year=${encodeURIComponent(yearId)}&class=${encodeURIComponent(c.id)}">Pupils</a>
+          <button type="button" class="link-btn" data-act="open-class" data-id="${esc(c.id)}">Open class</button>
+          <details class="mini"><summary>Rename</summary><form class="inline-form" data-act="rename-class" data-id="${esc(c.id)}"><input name="name" maxlength="60" value="${esc(c.name || '')}" ${siblings > 1 ? 'required' : ''} placeholder="${siblings > 1 ? 'Section name' : 'Blank is fine for a single section'}" aria-label="Section name"><button class="btn btn-ghost btn-sm" type="submit">Save</button></form></details>
+          ${c.pupils === 0 ? `<button type="button" class="link-btn" data-act="hide" data-kind="class" data-id="${esc(c.id)}">Hide</button>` : ''}
+        </span>
+      </div>
+      <div class="subject-chips">
+        ${subjects.map((s) => `<span class="subj-chip">${esc(s.name)}<span class="muted small"> · ${s.assessments}</span>
+          <details class="mini"><summary aria-label="Edit ${esc(s.name)}">✎</summary><form class="inline-form" data-act="rename-subject" data-id="${esc(s.id)}"><input name="name" maxlength="60" value="${esc(s.name)}" required aria-label="Subject name"><button class="btn btn-ghost btn-sm" type="submit">Save</button>
+          <button type="button" class="link-btn" data-act="hide" data-kind="subject" data-id="${esc(s.id)}">Hide subject</button></form></details></span>`).join('')}
+        <form class="inline-form" data-act="new-subject" data-id="${esc(c.id)}"><input name="name" maxlength="60" placeholder="+ Subject, e.g. Science ${esc((/\d+$/.exec(g.name) || [''])[0])}" required aria-label="New subject"><button class="btn btn-ghost btn-sm" type="submit">Add</button></form>
+      </div>
+      ${c.subjects.some((s) => s.archived) ? `<p class="muted small">Hidden subjects: ${c.subjects.filter((s) => s.archived).map((s) => `${esc(s.name)} <button type="button" class="link-btn" data-act="unhide" data-kind="subject" data-id="${esc(s.id)}">show again</button>`).join(' · ')}</p>` : ''}
+    </div>`;
+  }
+
+  function pupilsPanel(sel, ov, allClasses) {
+    const here = ov.pupils.filter((p) => p.classId === sel.c.id && !p.left);
+    const left = ov.pupils.filter((p) => p.classId === sel.c.id && p.left);
+    const others = allClasses.filter((x) => x.c.id !== sel.c.id);
+    const note = manageNote && manageNote.classId === sel.c.id ? manageNote : null;
+    return `<section class="card" data-pupils-class="${esc(sel.c.id)}">
+      <div class="card-head"><h3>${icon('users')} Pupils in ${esc(sel.label)}</h3>
+        <span class="muted small">${here.length} pupil${here.length === 1 ? '' : 's'} · one section per pupil per year</span></div>
+      ${here.length ? `<div class="table-wrap"><table class="table pupil-table"><thead><tr><th>Pupil</th><th>Shown as</th><th>Actions</th></tr></thead><tbody>
+        ${here.map((p) => `<tr>
+          <td><span class="person"><span class="person-art">${A.character(p, summary(p.id).appearanceLevel || 1, { size: 32 })}</span>${esc(p.name)}</span></td>
+          <td>${esc(p.displayName)}</td>
+          <td><span class="row-actions left">
+            <details class="mini"><summary>Edit</summary><form class="row" data-act="edit-pupil" data-id="${esc(p.id)}">
+              <label class="field"><span>First name</span><input name="firstName" maxlength="60" value="${esc(p.firstName)}" required></label>
+              <label class="field"><span>Last name</span><input name="lastName" maxlength="60" value="${esc(p.lastName)}"></label>
+              <label class="field"><span>Shown on the projector as</span><input name="displayName" maxlength="60" value="${esc(p.displayName)}" required></label>
+              <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Save</button></div></form></details>
+            ${others.length ? `<details class="mini"><summary>Move</summary><form class="inline-form" data-act="move-pupil" data-id="${esc(p.id)}">
+              <select name="toClassId" aria-label="Move to section">${others.map((x) => `<option value="${esc(x.c.id)}">${esc(x.label)}</option>`).join('')}</select>
+              <button class="btn btn-ghost btn-sm" type="submit">Move</button></form></details>` : ''}
+            <button type="button" class="link-btn" data-act="leave" data-id="${esc(p.id)}">Remove from section</button>
+          </span></td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="muted">No pupils in this section yet.</p>'}
+      <form class="add-pupils" data-act="add-pupils">
+        <label class="field"><span>Add pupils (one name per line; paste from a spreadsheet is fine)</span>
+          <textarea name="names" rows="4" placeholder="First and last name, for example&#10;Ana Santos"></textarea></label>
+        <div class="row"><button class="btn btn-primary btn-sm" type="submit">Add pupils</button></div>
+      </form>
+      ${note ? `<div class="notice warn">${icon('users')}<div><strong>Not added, because a pupil with the same name is already enrolled this year:</strong> ${note.skipped.map(esc).join(', ')}.
+        If these are different pupils, add them anyway. <div class="row"><button type="button" class="btn btn-ghost btn-sm" data-act="add-anyway">Add them anyway</button>
+        <button type="button" class="link-btn" data-act="dismiss-note">Dismiss</button></div></div></div>` : ''}
+      ${ov.notEnrolled.length ? `<form class="inline-form" data-act="enroll-existing"><label class="field"><span>Add a pupil from another year</span>
+        <select name="pupilId">${ov.notEnrolled.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
+        <button class="btn btn-ghost btn-sm" type="submit">Add to ${esc(sel.label)}</button></form>` : ''}
+      ${left.length ? `<h4 class="muted small">Removed from this section this year (records kept)</h4><ul class="backup-list">${left.map((p) =>
+        `<li><span>${esc(p.name)}</span><button type="button" class="btn btn-ghost btn-sm" data-act="rejoin" data-id="${esc(p.id)}">Add back</button></li>`).join('')}</ul>` : ''}
+    </section>`;
+  }
+
   // ---- Router -------------------------------------------------------------------
-  const routes = { dashboard, scores, rewards, heroes, display, data, setup, migrate };
+  const routes = { dashboard, scores, rewards, heroes, display, data, setup, migrate, manage };
   function parseHash() {
     if (startup && startup.state === 'setup') return { name: 'setup', arg: null, query: new URLSearchParams() };
     if (startup && startup.state === 'migration') return { name: 'migrate', arg: null, query: new URLSearchParams() };
@@ -1289,13 +1540,15 @@
     document.body.classList.toggle('mode-display', r.name === 'display');
     document.body.classList.toggle('mode-setup', r.name === 'setup' || r.name === 'migrate');
     paintContext();
+    paintContextBar();
+    document.body.classList.toggle('year-completed', !!(state && state.context && state.context.yearStatus === 'completed'));
     $$('.nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name));
     const view = $('#view');
     view.innerHTML = routes[r.name].html(r);
     if (routes[r.name].mount) routes[r.name].mount(r);
     if (opts && opts.keepScroll) window.scrollTo(0, y);
     else if (!(r.name === 'heroes' && r.arg)) window.scrollTo(0, 0);
-    document.title = { dashboard: 'Dashboard', scores: 'Score Entry', rewards: 'Automatic Rewards', heroes: 'Heroes', display: 'Classroom Display', data: 'Data & Backup', setup: 'Welcome', migrate: 'Update your data' }[r.name] + ' · Classroom Quest';
+    document.title = { dashboard: 'Dashboard', scores: 'Score Entry', rewards: 'Automatic Rewards', heroes: 'Heroes', display: 'Classroom Display', data: 'Data & Backup', setup: 'Welcome', migrate: 'Update your data', manage: 'Classes & Pupils' }[r.name] + ' · Classroom Quest';
   }
 
   window.addEventListener('hashchange', () => render());

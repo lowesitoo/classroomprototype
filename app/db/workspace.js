@@ -526,6 +526,282 @@ function createWorkspace(db, file) {
       });
     },
 
+    // ---- M2: workspace structure -------------------------------------------------------------
+    updateProfile(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'updateProfile', () => {
+        need(profile(), 'No workspace yet');
+        const name = text(args.displayName, 'Your name', 80);
+        const school = optText(args.schoolName, 'School name', 120);
+        q('UPDATE teacher_profile SET display_name = ?, school_name = ? WHERE id = 1').run(name, school);
+        audit('profile_updated', null, { name, school });
+        return { ok: true };
+      });
+    },
+
+    /** A new, empty academic year (carry-over arrives with the new-year wizard in M4). */
+    createYear(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'createYear', () => {
+        need(profile(), 'No workspace yet');
+        const name = text(args.name, 'Academic year name', 40);
+        need(!q('SELECT 1 FROM academic_years WHERE name = ?').get(name), `There is already an academic year called "${name}"`);
+        const id = uuidv7();
+        q("INSERT INTO academic_years (id, teacher_id, name, status, rules_version, created_at) VALUES (?, 1, ?, 'active', 1, ?)").run(id, name, now());
+        audit('year_created', id, { name });
+        return { id };
+      });
+    },
+
+    renameYear(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'renameYear', () => {
+        const y = activeYear(args.yearId);
+        const name = text(args.name, 'Academic year name', 40);
+        need(!q('SELECT 1 FROM academic_years WHERE name = ? AND id <> ?').get(name, y.id), `There is already an academic year called "${name}"`);
+        q('UPDATE academic_years SET name = ? WHERE id = ?').run(name, y.id);
+        audit('year_renamed', y.id, { from: y.name, to: name });
+        return { ok: true };
+      });
+    },
+
+    /** Create (no gradeId) or rename a grade. A new grade gets one class with a blank name. */
+    saveGrade(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'saveGrade', () => {
+        const name = text(args.name, 'Grade', 40);
+        if (args.gradeId) {
+          const g = q('SELECT * FROM grades WHERE id = ?').get(args.gradeId);
+          need(g, 'Grade not found');
+          activeYear(g.year_id);
+          need(!q('SELECT 1 FROM grades WHERE year_id = ? AND name = ? AND id <> ?').get(g.year_id, name, g.id), `This year already has "${name}"`);
+          q('UPDATE grades SET name = ? WHERE id = ?').run(name, g.id);
+          audit('grade_renamed', g.year_id, { from: g.name, to: name });
+          return { id: g.id };
+        }
+        const y = activeYear(args.yearId);
+        need(!q('SELECT 1 FROM grades WHERE year_id = ? AND name = ?').get(y.id, name), `This year already has "${name}"`);
+        const gid = uuidv7(), cid = uuidv7();
+        const sort = q('SELECT COUNT(*) AS n FROM grades WHERE year_id = ?').get(y.id).n;
+        q('INSERT INTO grades (id, year_id, name, sort) VALUES (?, ?, ?, ?)').run(gid, y.id, name, sort);
+        q('INSERT INTO classes (id, grade_id, name, sort) VALUES (?, ?, NULL, 0)').run(cid, gid);
+        audit('grade_created', y.id, { name });
+        return { id: gid, classId: cid };
+      });
+    },
+
+    /**
+     * Create or rename a class (section). A blank name is allowed only while the grade has a
+     * single class: adding a second class needs `firstClassName` for the existing unnamed one.
+     */
+    saveClass(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'saveClass', () => {
+        const name = optText(args.name, 'Section name', 60);
+        if (args.classId) {
+          const ctx = classContext(args.classId);
+          need(ctx, 'Section not found');
+          activeYear(ctx.year_id);
+          const siblings = q('SELECT COUNT(*) AS n FROM classes WHERE grade_id = ? AND id <> ?').get(ctx.grade_id, ctx.class_id).n;
+          need(name || siblings === 0, 'Every section needs a name when a grade has more than one section');
+          if (name) need(!q('SELECT 1 FROM classes WHERE grade_id = ? AND name = ? AND id <> ?').get(ctx.grade_id, name, ctx.class_id), `${ctx.grade_name} already has a section called "${name}"`);
+          q('UPDATE classes SET name = ? WHERE id = ?').run(name, ctx.class_id);
+          audit('section_renamed', ctx.year_id, { grade: ctx.grade_name, from: ctx.class_name, to: name });
+          return { id: ctx.class_id };
+        }
+        const g = q('SELECT * FROM grades WHERE id = ?').get(args.gradeId);
+        need(g, 'Grade not found');
+        activeYear(g.year_id);
+        need(name, 'A new section needs a name');
+        const unnamed = q('SELECT * FROM classes WHERE grade_id = ? AND name IS NULL').get(g.id);
+        if (unnamed) {
+          const first = optText(args.firstClassName, 'Name of the existing section', 60);
+          need(first, `Please also name the existing ${g.name} section, so the two can be told apart`);
+          need(first.toLowerCase() !== name.toLowerCase(), 'The two sections need different names');
+          q('UPDATE classes SET name = ? WHERE id = ?').run(first, unnamed.id);
+          audit('section_renamed', g.year_id, { grade: g.name, from: null, to: first });
+        }
+        need(!q('SELECT 1 FROM classes WHERE grade_id = ? AND name = ?').get(g.id, name), `${g.name} already has a section called "${name}"`);
+        const id = uuidv7();
+        const sort = q('SELECT COUNT(*) AS n FROM classes WHERE grade_id = ?').get(g.id).n;
+        q('INSERT INTO classes (id, grade_id, name, sort) VALUES (?, ?, ?, ?)').run(id, g.id, name, sort);
+        audit('section_created', g.year_id, { grade: g.name, name });
+        return { id };
+      });
+    },
+
+    /** Create (classId) or rename (subjectId) a subject. */
+    saveSubject(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'saveSubject', () => {
+        const name = text(args.name, 'Subject name', 60);
+        if (args.subjectId) {
+          const s = q('SELECT * FROM subjects WHERE id = ?').get(args.subjectId);
+          need(s, 'Subject not found');
+          const ctx = classContext(s.class_id);
+          activeYear(ctx.year_id);
+          need(!q('SELECT 1 FROM subjects WHERE class_id = ? AND name = ? AND id <> ?').get(s.class_id, name, s.id), `This section already has "${name}"`);
+          q('UPDATE subjects SET name = ? WHERE id = ?').run(name, s.id);
+          audit('subject_renamed', ctx.year_id, { from: s.name, to: name });
+          return { id: s.id };
+        }
+        const ctx = classContext(args.classId);
+        need(ctx, 'Section not found');
+        activeYear(ctx.year_id);
+        need(!q('SELECT 1 FROM subjects WHERE class_id = ? AND name = ?').get(ctx.class_id, name), `This section already has "${name}"`);
+        const id = uuidv7();
+        const sort = q('SELECT COUNT(*) AS n FROM subjects WHERE class_id = ?').get(ctx.class_id).n;
+        q('INSERT INTO subjects (id, class_id, name, sort) VALUES (?, ?, ?, ?)').run(id, ctx.class_id, name, sort);
+        audit('subject_created', ctx.year_id, { class: classLabel(ctx), name });
+        return { id };
+      });
+    },
+
+    /** Hide (or show again) a grade, section or subject. Records and rewards are kept. */
+    setArchived(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'setArchived', () => {
+        const kinds = { grade: 'grades', class: 'classes', subject: 'subjects' };
+        const table = kinds[args.kind];
+        need(table, 'Unknown item type');
+        const row = q(`SELECT * FROM ${table} WHERE id = ?`).get(args.id);
+        need(row, 'Not found');
+        const yearId = args.kind === 'grade' ? row.year_id : args.kind === 'class' ? classContext(row.id).year_id : classContext(row.class_id).year_id;
+        activeYear(yearId);
+        if (args.archived && args.kind === 'class') {
+          need(q('SELECT COUNT(*) AS n FROM enrollments WHERE class_id = ? AND ended_at IS NULL').get(row.id).n === 0, 'Move or remove the pupils in this section before hiding it');
+        }
+        if (args.archived && args.kind === 'grade') {
+          need(q('SELECT COUNT(*) AS n FROM enrollments e JOIN classes c ON c.id = e.class_id WHERE c.grade_id = ? AND e.ended_at IS NULL').get(row.id).n === 0, 'Move or remove the pupils in this grade before hiding it');
+        }
+        q(`UPDATE ${table} SET archived_at = ? WHERE id = ?`).run(args.archived ? now() : null, row.id);
+        audit(args.archived ? `${args.kind}_archived` : `${args.kind}_unarchived`, yearId, { name: row.name });
+        return { ok: true };
+      });
+    },
+
+    // ---- M2: pupils and enrollment -----------------------------------------------------------
+    /** Everything the Classes & Pupils screen needs for one year. */
+    getYearOverview(args) {
+      const y = year(args && args.yearId);
+      need(y, 'Academic year not found');
+      const grades = q('SELECT * FROM grades WHERE year_id = ? ORDER BY sort, name').all(y.id).map((g) => ({
+        id: g.id, name: g.name, archived: !!g.archived_at,
+        classes: q('SELECT * FROM classes WHERE grade_id = ? ORDER BY sort, name').all(g.id).map((c) => ({
+          id: c.id, name: c.name, archived: !!c.archived_at,
+          pupils: q('SELECT COUNT(*) AS n FROM enrollments WHERE class_id = ? AND ended_at IS NULL').get(c.id).n,
+          subjects: q('SELECT id, name, archived_at FROM subjects WHERE class_id = ? ORDER BY sort, name').all(c.id).map((s) => ({ id: s.id, name: s.name, archived: !!s.archived_at,
+            assessments: q("SELECT COUNT(*) AS n FROM assessments WHERE subject_id = ? AND status <> 'archived'").get(s.id).n })),
+        })),
+      }));
+      const enrolled = q(`SELECT p.*, e.class_id, e.ended_at FROM enrollments e JOIN pupils p ON p.id = e.pupil_id WHERE e.year_id = ? ORDER BY p.last_name, p.first_name`).all(y.id);
+      const enrolledIds = new Set(enrolled.map((p) => p.id));
+      const available = q('SELECT * FROM pupils WHERE archived_at IS NULL ORDER BY last_name, first_name').all().filter((p) => !enrolledIds.has(p.id));
+      return {
+        year: { id: y.id, name: y.name, status: y.status },
+        grades,
+        pupils: enrolled.map((p) => Object.assign(pupilOut(p), { classId: p.class_id, left: !!p.ended_at })),
+        notEnrolled: available.map(pupilOut),
+      };
+    },
+
+    /**
+     * Add new pupils to a class. Names identical (ignoring case and spaces) to a pupil already
+     * enrolled this year are skipped and reported, unless allowDuplicates is set.
+     */
+    addPupils(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'addPupils', () => {
+        const ctx = classContext(args.classId);
+        need(ctx, 'Section not found');
+        activeYear(ctx.year_id);
+        const list = Array.isArray(args.pupils) ? args.pupils : [];
+        need(list.length > 0, 'Add at least one name');
+        need(list.length <= 200, 'At most 200 pupils at a time');
+        const norm = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        const existing = new Set(q('SELECT p.first_name, p.last_name FROM enrollments e JOIN pupils p ON p.id = e.pupil_id WHERE e.year_id = ?').all(ctx.year_id)
+          .map((p) => norm(p.first_name + ' ' + p.last_name)));
+        const toAdd = [], skipped = [];
+        for (const item of list) {
+          const nm = typeof item === 'string' ? splitName(item) : { first: item.firstName, last: item.lastName || '' };
+          if (!nm.first || !String(nm.first).trim()) continue;
+          const key = norm(nm.first + ' ' + (nm.last || ''));
+          if (existing.has(key) && !args.allowDuplicates) { skipped.push(`${nm.first} ${nm.last || ''}`.trim()); continue; }
+          existing.add(key);
+          toAdd.push({ firstName: nm.first, lastName: nm.last });
+        }
+        const added = addPupils(toAdd, ctx.year_id, ctx.class_id, now());
+        audit('pupils_added', ctx.year_id, { class: classLabel(ctx), added, skipped: skipped.length });
+        return { added, skipped };
+      });
+    },
+
+    /** Enroll an existing pupil (e.g. from another year) in a class; also re-joins a pupil who left. */
+    enrollPupil(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'enrollPupil', () => {
+        const ctx = classContext(args.classId);
+        need(ctx, 'Section not found');
+        activeYear(ctx.year_id);
+        const p = q('SELECT * FROM pupils WHERE id = ? AND archived_at IS NULL').get(args.pupilId);
+        need(p, 'Pupil not found');
+        const e = q('SELECT * FROM enrollments WHERE year_id = ? AND pupil_id = ?').get(ctx.year_id, p.id);
+        if (e && !e.ended_at) throw new UserError('This pupil is already in a section this year. Use "Move to another section".');
+        if (e) {
+          q('UPDATE enrollments SET class_id = ?, ended_at = NULL WHERE id = ?').run(ctx.class_id, e.id);
+          audit('pupil_rejoined', ctx.year_id, { pupil: p.id, class: classLabel(ctx) });
+        } else {
+          q('INSERT INTO enrollments (id, year_id, class_id, pupil_id, created_at) VALUES (?, ?, ?, ?, ?)').run(uuidv7(), ctx.year_id, ctx.class_id, p.id, now());
+          audit('pupil_enrolled', ctx.year_id, { pupil: p.id, class: classLabel(ctx) });
+        }
+        return { ok: true };
+      });
+    },
+
+    /** Mid-year class move (D11): earlier results stay with their assessments; no reward rows. */
+    movePupil(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'movePupil', () => {
+        const to = classContext(args.toClassId);
+        need(to, 'Section not found');
+        activeYear(to.year_id);
+        const e = q('SELECT * FROM enrollments WHERE year_id = ? AND pupil_id = ? AND ended_at IS NULL').get(to.year_id, args.pupilId);
+        need(e, 'This pupil is not in a section this year');
+        if (e.class_id === to.class_id) return { ok: true, noop: true };
+        const from = classContext(e.class_id);
+        q('UPDATE enrollments SET class_id = ? WHERE id = ?').run(to.class_id, e.id);
+        audit('pupil_moved', to.year_id, { pupil: args.pupilId, from: classLabel(from), to: classLabel(to) });
+        return { ok: true };
+      });
+    },
+
+    /** The pupil leaves their class this year (D11). Past results, rewards and badges are kept. */
+    leaveClass(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'leaveClass', () => {
+        activeYear(args.yearId);
+        const e = q('SELECT * FROM enrollments WHERE year_id = ? AND pupil_id = ? AND ended_at IS NULL').get(args.yearId, args.pupilId);
+        if (!e) return { ok: true, noop: true };
+        q('UPDATE enrollments SET ended_at = ? WHERE id = ?').run(now(), e.id);
+        audit('pupil_left', args.yearId, { pupil: args.pupilId, class: classLabel(classContext(e.class_id)) });
+        return { ok: true };
+      });
+    },
+
+    /** Archive a pupil identity (hidden from lists). Only when they are in no section this year or any other. */
+    archivePupil(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'archivePupil', () => {
+        const p = q('SELECT * FROM pupils WHERE id = ?').get(args.pupilId);
+        need(p, 'Pupil not found');
+        const active = q(`SELECT y.name FROM enrollments e JOIN academic_years y ON y.id = e.year_id WHERE e.pupil_id = ? AND e.ended_at IS NULL AND y.status = 'active'`).get(p.id);
+        need(!active, `Remove the pupil from their section in ${active ? active.name : ''} first`);
+        q('UPDATE pupils SET archived_at = ? WHERE id = ?').run(args.restore ? null : now(), p.id);
+        audit(args.restore ? 'pupil_unarchived' : 'pupil_archived', null, { pupil: p.id });
+        return { ok: true };
+      });
+    },
+
     /** Integrity check: database health, relationships, and reward totals (report only). */
     checkData() {
       const issues = [];

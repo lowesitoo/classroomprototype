@@ -2,14 +2,17 @@
 
 A teacher-operated, RPG-style progress tracker for elementary classes, as an installable Windows app with a **local SQLite database**. It is installed per user, needs no admin rights, and runs fully offline. Nothing is sent to the internet.
 
-**Current version: 0.2.0-alpha.1 (Phase B, milestone M1)**
-- **What's new:**
+**Current version: 0.2.0-alpha.2 (Phase B, milestone M2)**
+- **What's new in M2:**
+  - A context bar that always shows the active academic year and class, with switching.
+  - A **Classes & Pupils** screen: teacher profile; create and rename years; grades, sections and subjects (add, rename, archive); add pupils (duplicate names held back until confirmed), edit, archive, enroll, move between sections (audited, no reward changes) and mark as left.
+- **From M1:**
   - The new data format: Teacher → Academic Year → Grade → optional Section → Subjects.
   - A trusted data layer in the main process.
   - An **empty first start** (no demo data).
   - A reviewed migration for 0.1 data.
 - **What comes next:**
-  - Managing several years, classes and pupils from the UI (M2).
+  - Assessment archive/restore and the per-subject breakdown in the UI (M3).
   - Year completion and carry-over (M4).
   - CSV pupil lists (M5).
 
@@ -17,7 +20,7 @@ See `../docs/phase-b-plan-final.md`.
 
 ## For teachers: install
 
-1. Run `Classroom Quest Setup 0.2.0-alpha.1.exe`. It installs in a few seconds, with no questions asked.
+1. Run `Classroom Quest Setup 0.2.0-alpha.2.exe`. It installs in a few seconds, with no questions asked.
 2. Windows may show **"Windows protected your PC"** because the installer isn't code-signed yet. Click **More info → Run anyway**.
 3. Open **Classroom Quest** from the desktop or Start-menu shortcut.
 
@@ -123,14 +126,15 @@ Useful while developing:
 - **0.1 backups** can be restored; they then go through the migration review.
 - **Startup recovery:** if the database can't be read, the latest daily backup is offered, and the unreadable file is kept.
 
-## Verified (0.2.0-alpha.1)
+## Verified (0.2.0-alpha.2)
 
-- **Unit tests:** 74 pass, 0 fail. 13 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
+- **Unit tests:** 82 pass, 0 fail. 9 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
 - **Browser demo tests:** 10/10. The demo files are pinned and unchanged.
-- **Journey tests:** 8/8 on the real app, the real demo and the packaged build:
+- **Journey tests:** 9/9 on the real app, the real demo and the packaged build:
   - fresh install (empty workspace, setup through the form, keyboard entry, validation, paste, absent and excused, re-save without duplicates, correction, restart persistence)
   - 0.1 upgrade via the review screen (legacy label offered, XP preserved, make-up)
   - "Start fresh"
+  - M2: unnamed single section, naming on adding a second, move with no reward rows, duplicate-name check, a second independent year, switching back, renaming
   - projector (no raw scores)
   - backup → change → restore with the older-backup confirmation; invalid file refused
   - renderer security (no Node, allow-listed calls only, navigation blocked)
@@ -145,7 +149,7 @@ Useful while developing:
 - **Code:**
   - `git checkout v0.1.0-baseline` is the original delivery.
   - `main` is Phase A (0.1.1).
-  - Phase B work is on `phase-b-m1`.
+  - Phase B milestones are merged from `phase-b-m1`, `phase-b-m2`, and so on.
 - **Installers:** `dist/` isn't in git, so **keep the 0.1.1 installer**.
   - 0.1.1 can't open format 2 data; it refuses with "newer version" and doesn't damage it.
   - To go back after migrating: reinstall 0.1.1 and restore `backups\before-migration-v1-*.cqbackup`.
@@ -153,8 +157,8 @@ Useful while developing:
 
 ## Known limitations
 
-- **Single class in the UI:** setup creates one class. Managing several years, grades, sections and subjects comes in **M2**; the database already supports it.
-- **No year completion or carry-over yet** (M4), and no CSV pupil lists yet (M5).
+- **Years can be created but not yet completed or carried over** (M4); a new year starts empty and its classes are set up on the Classes & Pupils screen.
+- **No CSV pupil lists yet** (M5); pupils are added by typing or pasting one name per line.
 - **Unsigned installer, no auto-update.**
 - **Not encrypted** (see Security).
 - **Uninstalling keeps data** in AppData, to protect against accidental loss.
