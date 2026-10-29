@@ -2,7 +2,9 @@
 
 A clickable concept demo of a **teacher-operated, RPG-style academic tracking and reward system** for elementary classrooms. The teacher enters results; the system turns them into XP, gold, levels, badges and evolving characters, then shows progress on a projector. Pupils never use the app.
 
-> **Windows desktop app:** the installable Phase 1 build (Electron + local SQLite) lives in [`app/`](app/README.md). This root folder stays the browser demo deployed to Vercel.
+> **Windows desktop app:** the installable build (Electron + local SQLite) lives in [`app/`](app/README.md). This root folder stays the browser demo deployed to Vercel.
+>
+> **Shared code:** `js/engine.js`, `js/data.js` and `js/art.js` are **copies** of `app/src/js/`. Edit them there, then run `npm run sync-demo` in `app/`; a test fails if they drift. Design docs are in [`docs/`](docs/).
 
 > "Classroom Quest" is a placeholder name. This prototype exists so product and engineering can agree on the experience before production work starts. It is **not** production code.
 

@@ -1,21 +1,28 @@
 {
   "name": "classroom-quest",
   "productName": "Classroom Quest",
-  "version": "0.1.0",
-  "description": "Teacher-operated RPG-style classroom progress tracker (Phase 1 desktop build)",
+  "version": "0.1.1",
+  "description": "Teacher-operated RPG-style classroom progress tracker",
   "main": "electron/main.js",
   "private": true,
   "author": "Classroom Quest team",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/",
+    "test": "node --test \"tests/*.test.js\"",
+    "test:journeys": "node --test --test-concurrency=1 tests/journeys/",
+    "test:all": "npm test && npm run build:dir && npm run test:journeys",
+    "bench": "node bench/run.js",
+    "sync-demo": "node scripts/sync-demo.js",
+    "build:dir": "electron-builder --win --dir",
     "dist": "electron-builder --win"
   },
   "build": {
     "appId": "app.classroomquest.desktop",
     "productName": "Classroom Quest",
     "files": [
-      "electron/**",
+      "electron/main.js",
+      "electron/preload.js",
+      "electron/backup.js",
       "db/**",
       "src/**",
       "node_modules/@fontsource/**",
@@ -42,6 +49,14 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Classroom Quest",
       "deleteAppDataOnUninstall": false
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
     }
   },
   "devDependencies": {
