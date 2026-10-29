@@ -1,6 +1,8 @@
 # Phase B implementation plan (revision 3): local-only classroom edition
 
-**Status:** for review. **Nothing in this plan is implemented.** This revision was a planning review only: no source file, schema, package or database was changed.
+**Status: superseded** by `phase-b-plan-final.md` (implemented in 0.2.0). Kept for history.
+
+**Original status:** for review. **Nothing in this plan is implemented.** This revision was a planning review only: no source file, schema, package or database was changed.
 **Replaces:** revisions 1 (with sync) and 2 (local-only with accounts and encryption). `docs/data-model-v2.md` (sections, assignments, sync readiness, encryption) is **superseded** by §2 of this plan and will be updated once this plan is approved.
 
 **Labels:**

@@ -267,6 +267,8 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  // Offline by design: the app only ever loads its own packaged files. Anything else is refused.
+  session.defaultSession.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !/^(file|data|blob|devtools):/i.test(details.url) }));
   data = createDataManager({ dir: app.getPath('userData') }); // %APPDATA%\Classroom Quest
   if (!openDataOrRecover()) { app.quit(); return; }
   registerIpc();

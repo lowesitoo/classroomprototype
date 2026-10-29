@@ -1,6 +1,8 @@
 # Phase B implementation plan (revision 4): local-only classroom edition
 
-**Status:** for final review. **This is a plan only. No code, schema, package or database has been changed.**
+**Status: superseded** by `phase-b-plan-final.md` (implemented in 0.2.0). Kept for history.
+
+**Original status:** for final review. **This is a plan only. No code, schema, package or database has been changed.**
 **Baseline document:** revision 3 (`docs/phase-b-plan.md`, your `phase-b-plan(2).md`), kept unchanged. This file supersedes it.
 **Repository baseline:** `main` @ `e917683` (v0.1.1, schema format 1).
 

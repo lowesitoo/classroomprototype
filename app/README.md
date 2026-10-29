@@ -2,8 +2,14 @@
 
 A teacher-operated, RPG-style progress tracker for elementary classes, as an installable Windows app with a **local SQLite database**. It is installed per user, needs no admin rights, and runs fully offline. Nothing is sent to the internet.
 
-**Current version: 0.2.0-alpha.6 (Phase B, milestone M6)**
-- **What's new in M6:**
+**Current version: 0.2.0 (Phase B complete)**. Release notes, verification and the manual checklist: `../docs/release-0.2.0.md`.
+- **What's new in 0.2.0 (M7, release checks):**
+  - Every suite runs against the **packaged** app, including a full teacher workflow (setup, keyboard scores, CSV, projector, new year, completing a year, restart).
+  - **Offline enforced twice:** the page's Content Security Policy and a main-process block refuse every request that isn't one of the app's own files.
+  - Hardening fuses verified on the built exe (no run-as-Node, no NODE_OPTIONS, no --inspect, app.asar only, integrity checked).
+  - Migration rehearsed on a copy of a real 0.1.x data folder: identical counts and totals, Check data clean, original untouched.
+  - Fix: pupils always appear in the order they were entered (pupils added together could swap places between restarts).
+- **From M6:**
   - A **red banner on every screen** after two automatic backups fail in a row, with **Back up now** right in the banner. One failure shows a warning on Data & Backup and the dashboard.
   - **Check data runs after every restore**; if it finds problems, a dialog lists them (the previous data stays in a safety copy).
   - Verified: a backup restored on a **clean install** ("Restore from a backup" on the welcome screen) reproduces every year, section, subject, pupil, result and XP total exactly.
@@ -32,13 +38,13 @@ A teacher-operated, RPG-style progress tracker for elementary classes, as an ins
   - An **empty first start** (no demo data).
   - A reviewed migration for 0.1 data.
 - **What comes next:**
-  - The 0.2.0 release checks (M7).
+  - Phase C (not started): Level 100 (rules version 2) and the other deferred items in the plan.
 
 See `../docs/phase-b-plan-final.md`.
 
 ## For teachers: install
 
-1. Run `Classroom Quest Setup 0.2.0-alpha.6.exe`. It installs in a few seconds, with no questions asked.
+1. Run `Classroom Quest Setup 0.2.0.exe`. It installs in a few seconds, with no questions asked.
 2. Windows may show **"Windows protected your PC"** because the installer isn't code-signed yet. Click **More info → Run anyway**.
 3. Open **Classroom Quest** from the desktop or Start-menu shortcut.
 
@@ -144,11 +150,11 @@ Useful while developing:
 - **0.1 backups** can be restored; they then go through the migration review.
 - **Startup recovery:** if the database can't be read, the latest daily backup is offered, and the unreadable file is kept.
 
-## Verified (0.2.0-alpha.6)
+## Verified (0.2.0)
 
-- **Unit tests:** 107 pass, 0 fail. 1 more are pending (`test.todo`), listing the acceptance criteria for later milestones.
+- **Unit tests:** 109 pass, 0 fail. The pending `test.todo` list is gone: every acceptance criterion is now a real test or a manual check in `docs/release-0.2.0.md`.
 - **Browser demo tests:** 10/10. The demo files are pinned and unchanged.
-- **Journey tests:** 14/14 on the real app, the real demo and the packaged build:
+- **Journey tests:** 15/15 on the real app, the real demo and the packaged build:
   - fresh install (empty workspace, setup through the form, keyboard entry, validation, paste, absent and excused, re-save without duplicates, correction, restart persistence)
   - 0.1 upgrade via the review screen (legacy label offered, XP preserved, make-up)
   - "Start fresh"
@@ -157,6 +163,7 @@ Useful while developing:
   - M4: completing with the typed name and a draft, read-only grid, wizard cancel, copy as the next grade, carry-over with one pupil leaving, fresh start at Level 1, reopen with a reason, History
   - M5: export through the Save dialog, edit in "Excel", import a real file through the file picker with a duplicate decision, a pasted list in the new-year wizard
   - M6: failure banner on every screen after two failures, backup from the banner; clean install → restore from the welcome screen with identical years, sections, pupils and totals
+  - M7: the packaged app end to end (setup, keyboard scores, re-save, CSV, projector lock-down, path checks, offline, new year, complete year, restart)
   - projector (no raw scores)
   - backup → change → restore with the older-backup confirmation; invalid file refused
   - renderer security (no Node, allow-listed calls only, navigation blocked)

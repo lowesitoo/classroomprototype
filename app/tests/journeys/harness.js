@@ -127,17 +127,19 @@ async function launchApp(dataDir, opts) {
     const port = await freePort();
     const proc = spawn(exe, ['--remote-debugging-port=' + port], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
     const exited = new Promise((res) => proc.on('exit', res));
-    let page;
+    const pages = new Map();
     const handle = {
       proc, exited,
-      async page() {
-        const t = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page' && x.url.includes('index.html')), 'packaged app page', 30000);
-        page = page || await Page.connect(t.webSocketDebuggerUrl);
-        return page;
+      /** The main window, or the first window whose URL contains `match` (e.g. 'window=display'). */
+      async page(match) {
+        const t = await waitFor(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json())
+          .find((x) => x.type === 'page' && x.url.includes(match || 'index.html')), 'packaged app page ' + (match || ''), 30000);
+        if (!pages.has(t.id)) pages.set(t.id, await Page.connect(t.webSocketDebuggerUrl));
+        return pages.get(t.id);
       },
       async close() {
         running.delete(handle);
-        if (page) { try { await page.eval('setTimeout(() => window.close(), 50), 1'); } catch (e) { /* gone */ } page.close(); }
+        for (const page of pages.values()) { if (!page.closed) { try { await page.eval('setTimeout(() => window.close(), 50), 1'); } catch (e) { /* gone */ } } page.close(); }
         if (!(await Promise.race([exited.then(() => true), sleep(8000).then(() => false)]))) { proc.kill(); await exited; }
       },
     };
