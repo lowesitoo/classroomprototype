@@ -179,8 +179,10 @@ function createDataManager(opts) {
       return { ok: false, error: 'The backup could not be opened: ' + e.message };
     }
     if (hadDb) fs.unlinkSync(previous);
-    if (ws) ws.audit('backup_restored', null, { file: path.basename(file), format: info.format });
-    return { ok: true, safety, info, state };
+    let check = null;
+    if (ws && !ws.isEmpty()) { try { check = ws.api.checkData(); } catch (e) { check = { ok: false, issues: [e.message] }; } }
+    if (ws) ws.audit('backup_restored', null, { file: path.basename(file), format: info.format, check: check ? (check.ok ? 'ok' : check.issues.length + ' issue(s)') : 'not run' });
+    return { ok: true, safety, info, state, check };
   }
 
   /** Startup recovery: keep the unreadable file (renamed) and restore the newest daily backup. */

@@ -2,6 +2,5 @@
 // Recorded as pending (todo) so they appear in every run until implemented.
 const test = require('node:test');
 
-// M6 / M7 — backup UX and release
-test.todo('M6: backup-failure banner after two consecutive failures; older-backup confirmation through the UI');
+// M7 — release
 test.todo('M7: restore on a second Windows profile; migration rehearsal on copies of real 0.1.x data folders');

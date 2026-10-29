@@ -600,3 +600,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-
 .tag.tag-bad { background: #fde2e2; color: #9b1c1c; }
 .tag.tag-muted { background: rgba(0,0,0,.06); color: #6b6577; }
 .csv-preview select { margin-left: 6px; }
+/* M6: backup failure banner */
+#global-banner { padding: 12px 32px 0; }
+#global-banner .notice.banner { margin: 0; }
+body.mode-display #global-banner, body.mode-setup #global-banner { display: none; }

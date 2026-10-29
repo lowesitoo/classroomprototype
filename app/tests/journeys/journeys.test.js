@@ -477,6 +477,89 @@ test('M5: export a pupil list, import it into another section with review, CSV i
   assert.deepEqual(page.errors(), []);
 });
 
+test('M6: a red banner on every screen after two failed automatic backups; "Back up now" from the banner', { skip, timeout: 120000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos']);
+  const settingsFile = path.join(dir, 'settings.json');
+  const patch = (p) => fs.writeFileSync(settingsFile, JSON.stringify(Object.assign(JSON.parse(fs.readFileSync(settingsFile, 'utf8')), p)));
+  const bannerShown = () => page.eval(`!document.querySelector('#global-banner').hidden && /Automatic backups are failing/.test(document.querySelector('#global-banner').innerText)`);
+  assert.equal(await bannerShown(), false, 'no banner while backups work');
+
+  patch({ autoFailures: 1, lastAutoError: 'disk full (test)' });
+  await page.eval('location.reload(), 1');
+  await H.waitFor(() => page.eval(`!!(window.CQ && CQ.state && document.querySelector('.hero-banner'))`), 'reloaded');
+  await H.sleep(300);
+  assert.equal(await bannerShown(), false, 'one failure: a warning on Data & Backup, no banner yet');
+  await route(page, '#/data', `!!document.querySelector('#open-history')`);
+  assert.match(await page.eval(`document.querySelector('#view').innerText`), /automatic backup failed: disk full \(test\)/i);
+
+  patch({ autoFailures: 2 });
+  await page.eval('location.reload(), 1');
+  await H.waitFor(() => page.eval(`!!(window.CQ && CQ.state)`), 'reloaded');
+  await H.waitFor(bannerShown, 'banner after two failures');
+  for (const r of ['#/dashboard', '#/scores', '#/manage', '#/heroes']) {
+    await page.eval(`location.hash = '${r}'`); await H.sleep(250);
+    assert.equal(await bannerShown(), true, 'banner on ' + r);
+  }
+  assert.match(await page.eval(`document.querySelector('#global-banner').innerText`), /2 times in a row: disk full \(test\)/);
+  const usb = path.join(dir, 'usb', 'rescue.cqbackup');
+  fs.mkdirSync(path.dirname(usb));
+  app.answerDialogs({ savePath: usb });
+  await page.eval(`document.querySelector('#banner-backup').click(), 1`);
+  await H.waitFor(() => fs.existsSync(usb), 'backup saved from the banner');
+
+  patch({ autoFailures: 0, lastAutoError: null });
+  await page.eval('location.reload(), 1');
+  await H.waitFor(() => page.eval(`!!(window.CQ && CQ.state)`), 'reloaded');
+  await H.sleep(400);
+  assert.equal(await bannerShown(), false, 'gone once automatic backups work again');
+  assert.deepEqual(page.errors(), []);
+});
+
+test('M6: clean install → "Restore from a backup" on the welcome screen reproduces years, classes, pupils and totals', { skip, timeout: 150000 }, async () => {
+  // Computer A: two years, two sections, scores.
+  const dirA = H.tempDir('cq-journey-');
+  const appA = await H.launchApp(dirA);
+  const a = await appA.page('index.html');
+  await ready(a);
+  await setupThroughUi(a, ['Ana Santos', 'Ben Cruz']);
+  const ana = await a.eval(`CQ.state.students.find((p) => p.firstName === 'Ana').id`);
+  await createQuiz(a, 'Quiz A');
+  await focusRow(a, ana); await a.type('20');
+  await saveGrid(a);
+  await route(a, '#/manage', `!!document.querySelector('form[data-act="new-class"]')`);
+  await submitForm(a, 'form[data-act="new-class"]', { name: 'Galileo' });
+  await H.waitFor(async () => (await ctxOptions(a)).length === 2, 'second section');
+  await wizardEmptyYear(a, 'AY 2099–2100');
+  const snapshot = (p) => p.eval(`(async () => { const ctx = await window.cq.call('getContext', {});
+    const h = await window.cq.call('getYearSummary', { yearId: ctx[0].id });
+    return { ctx: ctx.map((y) => [y.name, y.status, y.grades.map((g) => [g.name, g.classes.map((c) => [c.name, c.subjects.map((s) => s.name)])])]), counts: h.counts }; })()`);
+  const before = await snapshot(a);
+  const file = path.join(dirA, 'usb', 'class.cqbackup');
+  fs.mkdirSync(path.dirname(file));
+  appA.answerDialogs({ savePath: file });
+  await route(a, '#/data', `!!document.querySelector('#do-export')`);
+  await a.eval(`document.querySelector('#do-export').click(), 1`);
+  await H.waitFor(() => fs.existsSync(file), 'backup written');
+  await H.closeAll();
+
+  // Computer B: a clean install.
+  const dirB = H.tempDir('cq-journey-');
+  const appB = await H.launchApp(dirB);
+  const b = await appB.page('index.html');
+  await ready(b);
+  await H.waitFor(() => b.eval(`!!document.querySelector('#su-restore')`), 'welcome screen');
+  appB.answerDialogs({ openPath: file, confirm: true });
+  await b.eval(`document.querySelector('#su-restore').click(), 1`);
+  await H.waitFor(() => b.eval(`!!(window.CQ && CQ.state && location.hash.startsWith('#/dashboard'))`), 'restored and open');
+  assert.deepEqual(await snapshot(b), before, 'same years, grades, sections, subjects, pupils, results and XP');
+  assert.equal(await b.eval(`Engine.totals(CQ.state, '${ana}').xp > 0 || CQ.state.context.yearName === 'AY 2099–2100'`), true);
+  assert.deepEqual(b.errors(), []);
+});
+
 test('upgrade from 0.1: migration review, legacy label offered, history preserved, make-up journey', { skip, timeout: 120000 }, async () => {
   const dir = H.tempDir('cq-journey-');
   fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
