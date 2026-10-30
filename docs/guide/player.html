@@ -1,0 +1,156 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Classroom Quest guide recorder</title>
+<style>html, body { margin: 0; background: #241a5c; overflow: hidden; } canvas { width: 960px; height: 540px; display: block; }</style>
+</head><body><canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// Draws the guide scenes onto a canvas in real time and records canvas + narration to MP4.
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const HERE = decodeURIComponent(new URLSearchParams(location.search).get('dir'));
+const OUT = decodeURIComponent(new URLSearchParams(location.search).get('out'));
+const APP = path.join(__dirname, '..', '..', 'app');
+const scenes = require(path.join(HERE, 'content.js'));
+const boxes = JSON.parse(fs.readFileSync(path.join(HERE, 'shots.json'), 'utf8'));
+const C = { royal: '#3b2a85', royal2: '#241a5c', gold: '#f5c542', violet: '#7b4fd6', ink: '#2b2140', white: '#ffffff' };
+const W = 1920, H = 1080, FPS = 30;
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+
+for (const [fam, w] of [['fredoka', 500], ['fredoka', 600], ['nunito', 600], ['nunito', 700], ['nunito', 800]]) {
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = pathToFileURL(path.join(APP, 'node_modules/@fontsource', fam, w + '.css')).href; document.head.appendChild(l);
+}
+const img = (file) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = pathToFileURL(file).href; });
+const ease = (t) => (t < 0 ? 0 : t > 1 ? 1 : t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+function rr(x, y, w, h, r, keep) { if (!keep) g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+function wrap(text, maxW) {
+  const words = text.split(/\s+/), lines = []; let line = '';
+  for (const w of words) { const t = line ? line + ' ' + w : w; if (g.measureText(t).width > maxW && line) { lines.push(line); line = w; } else line = t; }
+  if (line) lines.push(line); return lines;
+}
+const plain = (s) => s.replace(/\*\*/g, '');
+
+function bg() { const gr = g.createLinearGradient(0, 0, W * 0.6, H); gr.addColorStop(0, C.royal); gr.addColorStop(1, C.royal2); g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(255,255,255,.05)'; for (let i = 0; i < 60; i++) { const x = (i * 337) % W, y = (i * 191) % H; g.beginPath(); g.arc(x, y, (i % 3) + 1.5, 0, 7); g.fill(); } }
+
+function titleCard(s, t, A) {
+  bg();
+  const k = ease(t / 0.8);
+  g.globalAlpha = k;
+  const big = !s.steps;
+  const iy = big ? 230 : 120, isz = big ? 260 : 180;
+  g.drawImage(A.icon, (W - isz) / 2, iy - (1 - k) * 30, isz, isz);
+  g.textAlign = 'center'; g.fillStyle = C.white;
+  g.font = `600 ${big ? 104 : 80}px Fredoka`; g.fillText(s.title, W / 2, iy + isz + (big ? 140 : 110));
+  g.fillStyle = C.gold; g.font = `500 ${big ? 46 : 40}px Fredoka`; g.fillText(s.caption, W / 2, iy + isz + (big ? 220 : 175));
+  if (s.steps) {
+    g.textAlign = 'left'; g.font = '600 38px Nunito';
+    let y = iy + isz + 270;
+    s.steps.slice(0, 3).forEach((st, i) => {
+      const a = ease((t - 1.2 - i * 1.6) / 0.6); if (a <= 0) return;
+      g.globalAlpha = a * k;
+      const lines = wrap(plain(st), 1180);
+      rr(330, y - 50, 1260, 40 + lines.length * 52, 22); g.fillStyle = 'rgba(255,255,255,.10)'; g.fill();
+      g.fillStyle = C.gold; g.beginPath(); g.arc(380, y - 50 + (40 + lines.length * 52) / 2, 26, 0, 7); g.fill();
+      g.fillStyle = C.royal2; g.font = '600 32px Fredoka'; g.textAlign = 'center'; g.fillText(String(i + 1), 380, y - 50 + (40 + lines.length * 52) / 2 + 11);
+      g.textAlign = 'left'; g.fillStyle = C.white; g.font = '600 38px Nunito';
+      lines.forEach((ln, j) => g.fillText(ln, 430, y + j * 52));
+      y += 70 + lines.length * 52;
+    });
+  }
+  g.globalAlpha = 1;
+}
+
+function shotScene(s, t, dur, A) {
+  const im = A.shots[s.shot], b = boxes[s.shot];
+  // Gentle zoom toward the highlighted area.
+  const fx = b ? b.x + b.w / 2 : W / 2, fy = b ? b.y + b.h / 2 : H / 2;
+  // Never zoom so far that the highlighted box leaves the frame.
+  let zmax = 1.07;
+  if (b) { const m = 24, x0 = b.x - m, x1 = b.x + b.w + m, y0 = b.y - m, y1 = b.y + b.h + m;
+    if (x0 < fx) zmax = Math.min(zmax, fx / (fx - x0)); if (x1 > fx) zmax = Math.min(zmax, (W - fx) / (x1 - fx));
+    if (y0 < fy) zmax = Math.min(zmax, fy / (fy - y0)); if (y1 > fy) zmax = Math.min(zmax, (H - fy) / (y1 - fy)); }
+  const z = 1 + Math.max(0, zmax - 1) * ease(t / Math.max(3, dur - 0.5));
+  const ox = fx, oy = fy;
+  g.save(); g.translate(ox, oy); g.scale(z, z); g.translate(-ox, -oy);
+  g.drawImage(im, 0, 0, W, H);
+  if (b) {
+    const a = ease((t - 0.7) / 0.6);
+    if (a > 0) {
+      const p = 10, x = b.x - p, y = b.y - p, w = b.w + 2 * p, h = b.h + 2 * p;
+      g.save(); g.fillStyle = `rgba(20,14,50,${0.38 * a})`; g.beginPath(); g.rect(-50, -50, W + 100, H + 100); rr(x, y, w, h, 18, true); g.fill('evenodd'); g.restore();
+      g.save(); g.globalAlpha = a; g.lineWidth = 7; g.strokeStyle = C.gold; g.shadowColor = 'rgba(245,197,66,.8)'; g.shadowBlur = 24; rr(x, y, w, h, 18); g.stroke(); g.restore();
+    }
+  }
+  g.restore();
+  // Caption band: at the bottom unless the highlight is there.
+  const top = b && b.y + b.h / 2 > H * 0.58;
+  const bh = 150, by = top ? 0 : H - bh;
+  const a2 = ease(t / 0.5);
+  g.save(); g.globalAlpha = a2;
+  g.fillStyle = 'rgba(36,26,92,.94)'; g.fillRect(0, by, W, bh);
+  g.fillStyle = C.gold; g.fillRect(0, top ? by + bh - 6 : by, W, 6);
+  g.drawImage(A.icon, 40, by + 25, 100, 100);
+  g.textAlign = 'left'; g.fillStyle = C.gold; g.font = '600 50px Fredoka'; g.fillText(s.title, 170, by + 68);
+  g.fillStyle = C.white; g.font = '600 36px Nunito'; g.fillText(s.caption, 170, by + 120);
+  g.textAlign = 'right'; g.fillStyle = 'rgba(255,255,255,.65)'; g.font = '500 30px Fredoka'; g.fillText('Classroom Quest · ' + s.part, W - 40, by + 68);
+  g.restore();
+}
+
+(async () => {
+  await document.fonts.ready;
+  for (const f of ['600 40px Fredoka', '500 40px Fredoka', '600 40px Nunito']) await document.fonts.load(f);
+  const A = { icon: await img(path.join(APP, 'build', 'icon.png')), shots: {} };
+  for (const s of scenes) if (s.shot) A.shots[s.shot] = await img(path.join(HERE, 'shots', s.shot + '.png'));
+  const FR = new URLSearchParams(location.search).get('frames');
+  if (FR) {
+    for (const spec of FR.split(',')) { const [i, tt] = spec.split(':').map(Number); const s = scenes[i];
+      if (s.shot) shotScene(s, tt, 12, A); else titleCard(s, tt, A);
+      fs.writeFileSync(path.join(HERE, 'frame-' + i + '.png'), Buffer.from(cv.toDataURL('image/png').split(',')[1], 'base64')); }
+    document.title = 'DONE frames'; return;
+  }
+  const ac = new AudioContext({ sampleRate: 48000 });
+  const dest = ac.createMediaStreamDestination();
+  const bufs = [];
+  for (let i = 0; i < scenes.length; i++) {
+    const data = fs.readFileSync(path.join(HERE, 'audio', String(i).padStart(2, '0') + '.wav'));
+    bufs.push(await ac.decodeAudioData(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)));
+  }
+  const durs = bufs.map((b, i) => Math.max(4, b.duration + (i === 0 ? 1.6 : 1.1)));
+  const LEAD = 0.6; // narration starts a moment after the picture
+  const starts = []; let acc = 0; for (const d of durs) { starts.push(acc); acc += d; }
+  const total = acc + 0.8;
+
+  const stream = new MediaStream([...cv.captureStream(FPS).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+  const rec = new MediaRecorder(stream, { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 });
+  const fd = fs.openSync(OUT, 'w');
+  let pending = Promise.resolve();
+  rec.ondataavailable = (e) => { pending = pending.then(async () => { fs.writeSync(fd, Buffer.from(await e.data.arrayBuffer())); }); };
+  const stopped = new Promise((r) => { rec.onstop = r; });
+
+  titleCard(scenes[0], 0, A);
+  await ac.resume();
+  rec.start(1000);
+  const t0 = ac.currentTime + 0.05;
+  bufs.forEach((b, i) => { const src = ac.createBufferSource(); src.buffer = b; src.connect(dest); src.start(t0 + starts[i] + LEAD); });
+
+  await new Promise((done) => {
+    function frame() {
+      const now = ac.currentTime - t0;
+      if (now >= total) { done(); return; }
+      let i = starts.findIndex((st, k) => now >= st && now < st + durs[k]); if (i < 0) i = scenes.length - 1;
+      const s = scenes[i], t = now - starts[i];
+      if (s.shot) shotScene(s, t, durs[i], A); else titleCard(s, t, A);
+      // Fade through the theme colour between scenes.
+      const edge = Math.min(t, durs[i] - t);
+      if (edge < 0.25) { g.fillStyle = `rgba(36,26,92,${1 - edge / 0.25})`; g.fillRect(0, 0, W, H); }
+      document.title = `REC ${Math.round(now)}/${Math.round(total)}s`;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+  rec.stop();
+  await stopped; await pending; fs.closeSync(fd);
+  document.title = 'DONE ' + Math.round(total);
+})().catch((e) => { document.title = 'ERROR ' + e.message; });
+</script></body></html>

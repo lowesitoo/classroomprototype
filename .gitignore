@@ -2,3 +2,12 @@
 node_modules/
 app/dist/
 *.log
+pilot/
+docs/guide/shots/
+docs/guide/audio/
+docs/guide/*.pdf
+docs/guide/*.mp4
+docs/guide/*.png
+docs/guide/guide.html
+docs/guide/shots.json
+docs/guide/narration.json
