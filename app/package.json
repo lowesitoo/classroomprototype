@@ -13,7 +13,10 @@
     "test:all": "npm test && npm run build:dir && npm run test:journeys",
     "bench": "node bench/run.js",
     "build:dir": "electron-builder --win --dir",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win",
+    "build:dir:mac": "electron-builder --mac --arm64 --dir -c.mac.identity=- -c.mac.hardenedRuntime=false",
+    "dist:mac": "electron-builder --mac --arm64",
+    "dist:mac:adhoc": "electron-builder --mac --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false"
   },
   "build": {
     "appId": "app.classroomquest.desktop",
@@ -22,6 +25,7 @@
       "electron/main.js",
       "electron/preload.js",
       "electron/data-manager.js",
+      "electron/platform.js",
       "db/**",
       "src/**",
       "node_modules/@fontsource/**",
@@ -56,6 +60,55 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon-mac.png",
+      "category": "public.app-category.education",
+      "minimumSystemVersion": "12.0",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": false,
+      "darkModeSupport": false,
+      "extendInfo": {
+        "LSApplicationCategoryType": "public.app-category.education",
+        "NSHumanReadableCopyright": "Classroom Quest"
+      }
+    },
+    "dmg": {
+      "title": "Classroom Quest",
+      "contents": [
+        {
+          "x": 150,
+          "y": 190,
+          "type": "file"
+        },
+        {
+          "x": 400,
+          "y": 190,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
+      "window": {
+        "width": 560,
+        "height": 380
+      }
     }
   },
   "devDependencies": {

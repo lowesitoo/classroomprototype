@@ -6,6 +6,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('cq', {
   desktop: true,
+  // Only a label for wording ("Mac user account"), never used for security decisions.
+  platform: process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'windows' : 'other',
   startup: () => ipcRenderer.invoke('app:startup'),
   quit: () => ipcRenderer.invoke('app:quit'),
   call: (method, args) => ipcRenderer.invoke('api:call', method, args),

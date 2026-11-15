@@ -11,7 +11,7 @@ test.afterEach(() => H.closeAll()); // never leave Electron running, even when a
 const skip = !H.ELECTRON && 'Electron runtime not installed';
 const REPO = path.resolve(H.APP_DIR, '..');
 const FIXTURE = path.join(H.APP_DIR, 'tests', 'fixtures', 'v0.1.0-demo.cqbackup');
-const PACKAGED = path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe');
+const PACKAGED = H.PACKAGED_EXE;
 
 const snapshotJs = `(() => { const s = CQ.state; return {
   ledger: s.ledger.length, reports: s.batches.length,
@@ -561,6 +561,94 @@ test('M6: clean install → "Restore from a backup" on the welcome screen reprod
   assert.deepEqual(b.errors(), []);
 });
 
+// MacBook Neo: 2408×1506 at the default 2× scale ≈ 1204×753 points; "larger text" ≈ 1024×640.
+// Window content is a little smaller (menu bar + title bar), so test 1204×700, 1024×580 and the 900×560 minimum.
+const NEO_VIEWPORTS = [[1204, 700], [1024, 580], [900, 560]];
+
+test('MacBook Neo screen sizes: no sideways scrolling, the save button and dialogs stay reachable', { skip, timeout: 180000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html#');
+  await ready(page);
+  await migrateFixture(page);
+  const quiz = await page.eval(`CQ.state.assessments.find((a) => a.finalized).id`);
+  const results = {};
+  for (const [w, h] of NEO_VIEWPORTS) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: false });
+    for (const r of ['#/dashboard', `#/scores?a=${quiz}`, '#/rewards', '#/heroes', '#/manage', '#/data', '#/newyear', '#/history']) {
+      await page.eval(`location.hash = ${JSON.stringify(r)}`);
+      await H.sleep(450);
+      const m = await page.eval(`(() => {
+        const de = document.documentElement;
+        const save = document.querySelector('#save-btn');
+        const sb = save && save.getBoundingClientRect();
+        return { overflowX: de.scrollWidth - de.clientWidth,
+          saveVisible: !save || (sb.bottom <= innerHeight + 1 && sb.top >= 0 && sb.right <= innerWidth + 1),
+          contextBar: !!document.querySelector('#context-bar') && document.querySelector('#context-bar').getBoundingClientRect().height < 140 };
+      })()`);
+      results[`${w}x${h} ${r.split('?')[0]}`] = m;
+      assert.equal(m.overflowX, 0, `no sideways scrolling at ${w}×${h} on ${r}`);
+      assert.equal(m.saveVisible, true, `save button reachable at ${w}×${h} on ${r}`);
+    }
+    // The new-year wizard and the complete-year screen fit (their main action is reachable by scrolling, not cut off).
+    await page.eval(`location.hash = '#/newyear'`); await H.sleep(400);
+    assert.equal(await page.eval(`(() => { const b = document.querySelector('#wiz-next'); b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth; })()`), true, `wizard button at ${w}×${h}`);
+  }
+  // Keyboard flow on the smallest size: Enter moves down, A marks absent and moves on, focus never jumps back.
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 2, mobile: false });
+  await page.eval(`location.hash = '#/scores?a=${quiz}'`); await H.sleep(400);
+  const sids = await page.eval(`[...document.querySelectorAll('#entry-table tbody tr')].map((r) => r.dataset.sid)`);
+  await focusRow(page, sids[0]);
+  for (let i = 0; i < sids.length - 1; i++) {
+    if (i % 3 === 1) await page.key('a'); else { await page.type(String(10 + (i % 10))); await page.key('Enter'); }
+    await expectFocus(page, sids[i + 1], `row ${i + 2} after ${i % 3 === 1 ? 'A (absent)' : 'Enter'}`);
+  }
+  assert.deepEqual(page.errors(), []);
+});
+
+test('marking pupils absent never loses keyboard focus (20 rounds, fast keys)', { skip, timeout: 240000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  const app = await H.launchApp(dir);
+  const page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes', 'Dan Lim', 'Eva Tan', 'Fe Go']);
+  for (let round = 0; round < 20; round++) {
+    await createQuiz(page, 'Focus ' + round);
+    const sids = await page.eval(`[...document.querySelectorAll('#entry-table tbody tr')].map((r) => r.dataset.sid)`);
+    await focusRow(page, sids[0]);
+    // A, A, score+Enter, A, M — with no pauses between keys.
+    for (const [i, k] of [[0, 'a'], [1, 'a'], [2, '15'], [3, 'a'], [4, 'm']]) {
+      if (k.length === 1) await page.key(k); else { await page.type(k); await page.key('Enter'); }
+      await expectFocus(page, sids[i + 1], `round ${round + 1}: row ${i + 2}`);
+    }
+    await page.type('12');
+    await saveGrid(page);
+    const r = await page.eval(`Object.values(CQ.state.results[CQ.state.batches[CQ.state.batches.length - 1].assessmentId]).map((x) => x.status)`);
+    assert.deepEqual(r.slice().sort(), ['absent', 'absent', 'absent', 'makeup_pending', 'present', 'present'].sort(), `round ${round + 1} statuses`);
+  }
+  assert.deepEqual(page.errors(), []);
+});
+
+test('an unsaved score grid survives closing the app right after typing (draft written on close)', { skip, timeout: 120000 }, async () => {
+  const dir = H.tempDir('cq-journey-');
+  let app = await H.launchApp(dir);
+  let page = await app.page('index.html');
+  await ready(page);
+  await setupThroughUi(page, ['Ana Santos', 'Ben Cruz', 'Carla Reyes']);
+  const qid = await createQuiz(page, 'Draft quiz');
+  const sids = await page.eval(`[...document.querySelectorAll('#entry-table tbody tr')].map((r) => r.dataset.sid)`);
+  await focusRow(page, sids[0]); await page.type('17'); await page.key('Enter'); await page.type('9'); await page.key('Enter'); await page.key('a');
+  await app.close(); // immediately: no pause for the batched draft write
+  app = await H.launchApp(dir);
+  page = await app.page('index.html');
+  await ready(page);
+  await route(page, `#/scores?a=${qid}`, `!!document.querySelector('#entry-table')`);
+  const shown = await page.eval(`[...document.querySelectorAll('#entry-table tbody tr')].map((r) => [r.querySelector('.score-in').value, r.querySelector('.status-in').value])`);
+  assert.deepEqual(shown, [['17', 'present'], ['9', 'present'], ['', 'absent']]);
+  assert.deepEqual(page.errors(), []);
+});
+
 test('upgrade from 0.1: migration review, legacy label offered, history preserved, make-up journey', { skip, timeout: 120000 }, async () => {
   const dir = H.tempDir('cq-journey-');
   fs.copyFileSync(FIXTURE, path.join(dir, 'classroom-quest.db'));
@@ -686,7 +774,7 @@ test('security: no Node in the renderer, no navigation away, only allow-listed d
   await setupThroughUi(page, ['Ana Santos']);
   assert.equal(await page.eval(`typeof require + '|' + typeof process`), 'undefined|undefined');
   assert.deepEqual(await page.eval(`Object.keys(window.cq).sort()`), ['backupStatus', 'call', 'desktop', 'exportBackup', 'exportPupils', 'migrationFinalize', 'migrationPreview',
-    'migrationStartFresh', 'onChanged', 'openBackupFolder', 'openDisplay', 'quit', 'restoreFromFile', 'restoreLocal', 'startup']);
+    'migrationStartFresh', 'onChanged', 'openBackupFolder', 'openDisplay', 'platform', 'quit', 'restoreFromFile', 'restoreLocal', 'startup']);
   for (const m of ['addLedger', 'awardXp', 'save', 'savePatch', '__proto__', 'constructor']) {
     assert.equal(await page.eval(`window.cq.call(${JSON.stringify(m)}, { xp: 9999 }).then(() => 'accepted', () => 'refused')`), 'refused', m);
   }
@@ -804,9 +892,9 @@ test('M7: the packaged app — full teacher workflow, projector lock-down, offli
   await app.close();
 });
 
-test('packaged app (dist/win-unpacked) starts with an empty workspace and bundled assets', { skip: skip || (!fs.existsSync(path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe')) && 'no unpacked build (run npm run build:dir)'), timeout: 60000 }, async () => {
+test('packaged app starts with an empty workspace and bundled assets', { skip: skip || (!fs.existsSync(PACKAGED) && 'no unpacked build (run npm run build:dir or build:dir:mac)'), timeout: 60000 }, async () => {
   const dir = H.tempDir('cq-packaged-');
-  const app = await H.launchApp(dir, { packagedExe: path.join(H.APP_DIR, 'dist', 'win-unpacked', 'Classroom Quest.exe') });
+  const app = await H.launchApp(dir, { packagedExe: PACKAGED });
   const page = await app.page();
   await H.waitFor(() => page.eval('!!document.querySelector("#setup-form")'), 'setup screen in the packaged app');
   assert.equal(await page.eval('window.cq.desktop'), true);

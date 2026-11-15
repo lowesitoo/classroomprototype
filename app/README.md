@@ -44,6 +44,10 @@ See `../docs/phase-b-plan-final.md`.
 
 ## For teachers: install
 
+**macOS (MacBook Neo / Apple Silicon):** see the separate teacher guide `../docs/macos-teacher-guide.md` (install from the `.dmg`, first-launch security prompt, backups, projector). Mac build and test status: `../docs/macos-compatibility-report.md` and `../docs/macos-test-report.md`. **The macOS build has not yet been run on a Mac.**
+
+**Windows:**
+
 1. Run `Classroom Quest Setup 0.2.0.exe`. It installs in a few seconds, with no questions asked.
 2. Windows may show **"Windows protected your PC"** because the installer isn't code-signed yet. Click **More info → Run anyway**.
 3. Open **Classroom Quest** from the desktop or Start-menu shortcut.
@@ -75,6 +79,11 @@ npm run build:dir      # unpacked build in dist/win-unpacked (fast)
 npm run test:journeys  # drives the real app + browser demo (run build:dir first for the packaged check)
 npm run bench          # performance on a synthetic ~600-pupil school (see ../docs/benchmarks.md)
 npm run dist           # build dist/Classroom Quest Setup <version>.exe
+
+# macOS (run on an Apple Silicon Mac; electron-builder can't build Mac apps on Windows)
+npm run build:dir:mac  # dist/mac-arm64/Classroom Quest.app, ad-hoc signed (journeys find it automatically)
+npm run dist:mac:adhoc # dist/Classroom Quest-<version>-arm64.dmg + .zip, ad-hoc signed (pilot)
+npm run dist:mac       # Developer ID signed (needs a certificate); see ../docs/macos-compatibility-report.md §6
 ```
 
 Requires Node 22.12+. npm 11 blocks dependency install scripts; Electron downloads its runtime on first `npm start`, or you can run `node node_modules/electron/install.js` to fetch it up front.
@@ -133,6 +142,7 @@ Useful while developing:
 | Workspace database (format 2) | `%APPDATA%\Classroom Quest\classroom-quest.db` |
 | The 0.1 file after migration or fresh start | `%APPDATA%\Classroom Quest\classroom-quest.v1-original-<time>.db` |
 | Automatic and safety backups | `%APPDATA%\Classroom Quest\backups\` |
+| **macOS:** all of the above | `~/Library/Application Support/Classroom Quest/` (same names; `backups/` inside). The app bundle in /Applications holds no data. |
 | App files | `%LOCALAPPDATA%\Programs\classroom-quest\` |
 
 ## Backups

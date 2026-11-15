@@ -2,7 +2,8 @@
  * Owns the workspace file, startup state, migration, backups, restore and recovery.
  * Plain Node (no Electron) so every path is unit-tested (tests/data-manager.test.js).
  *
- * Files in `dir` (%APPDATA%\Classroom Quest):
+ * Files in `dir` (Electron's userData folder: %APPDATA%\Classroom Quest on Windows,
+ * ~/Library/Application Support/Classroom Quest on macOS):
  *   classroom-quest.db                         live workspace (format 2)
  *   classroom-quest.v1-original-<time>.db      the 0.1 file, kept after migration or fresh start
  *   backups/auto-YYYY-MM-DD.cqbackup           daily, last 14 kept (D9) — same computer only
@@ -17,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const W = require('../db/workspace.js');
 const M = require('../db/migrate-v1.js');
+const { friendlyFileError } = require('./platform.js');
 
 const KEEP_AUTO_BACKUPS = 14;
 const KEEP_SAFETY_BACKUPS = 5;
@@ -54,6 +56,25 @@ function createDataManager(opts) {
     const file = path.join(paths.backups, `before-${reason}-${stamp()}.cqbackup`);
     fs.copyFileSync(paths.db, file);
     return file;
+  }
+  /**
+   * Write a backup to `dest` safely: into `dest.partial` first, read it back as a valid workspace,
+   * then move it into place. A failed or interrupted write (e.g. a USB drive unplugged) never leaves
+   * a broken file named like a backup, and never removes an earlier good backup of the same name.
+   */
+  function writeVerified(dest) {
+    const tmp = dest + '.partial';
+    try {
+      try { fs.unlinkSync(tmp); } catch (e) { /* no leftover */ }
+      requireWorkspace().backupTo(tmp);
+      const info = W.inspectFile(tmp);
+      if (!info.ok) throw Object.assign(new Error('the saved copy could not be read back (' + info.error + ')'), { code: 'EVERIFY' });
+      fs.renameSync(tmp, dest);
+      return info;
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch (x) { /* already gone */ }
+      throw e;
+    }
   }
   function keepOriginal() {
     const kept = paths.db.replace(/\.db$/, `.v1-original-${stamp()}.db`);
@@ -118,7 +139,7 @@ function createDataManager(opts) {
     const file = path.join(paths.backups, `auto-${today()}.cqbackup`);
     if (fs.existsSync(file)) return null;
     try {
-      ws.backupTo(file);
+      writeVerified(file);
       prune('auto-', KEEP_AUTO_BACKUPS);
       writeSettings({ lastAutoAt: new Date().toISOString(), autoFailures: 0, lastAutoError: null });
       return file;
@@ -132,15 +153,16 @@ function createDataManager(opts) {
   function safetyBackup(reason) {
     if (ws && !ws.isEmpty()) {
       const file = path.join(paths.backups, `before-${reason}-${stamp()}.cqbackup`);
-      ws.backupTo(file);
+      writeVerified(file);
       prune('before-' + reason, KEEP_SAFETY_BACKUPS);
       return file;
     }
     if (!ws && fs.existsSync(paths.db)) return fileCopy(reason);
     return null;
   }
+  /** Manual backup to a teacher-chosen place (USB drive, Documents…). Throws if it wasn't written and verified. */
   function exportTo(dest) {
-    requireWorkspace().backupTo(dest);
+    writeVerified(dest);
     writeSettings({ lastExportAt: new Date().toISOString(), lastExportPath: dest });
     ws.audit('backup_exported', null, { file: path.basename(dest) });
   }
@@ -162,9 +184,17 @@ function createDataManager(opts) {
   function restoreFrom(file) {
     const info = W.inspectFile(file);
     if (!info.ok) return { ok: false, error: info.error };
-    const safety = safetyBackup('restore');
+    // Copy and check the backup before touching the current data (the source may be a USB drive).
     const tmp = paths.db + '.restore-tmp';
-    fs.copyFileSync(file, tmp);
+    try { fs.copyFileSync(file, tmp); } catch (e) {
+      try { fs.unlinkSync(tmp); } catch (x) { /* nothing copied */ }
+      return { ok: false, error: friendlyFileError(e, 'read the backup') + ' Your current data was not changed.' };
+    }
+    if (!W.inspectFile(tmp).ok) {
+      try { fs.unlinkSync(tmp); } catch (x) { /* ignore */ }
+      return { ok: false, error: "The backup couldn't be copied completely. If it's on a USB drive, check that it's still plugged in, then try again. Your current data was not changed." };
+    }
+    const safety = safetyBackup('restore');
     if (ws) { ws.close(); ws = null; }
     const previous = paths.db + '.previous';
     const hadDb = fs.existsSync(paths.db);

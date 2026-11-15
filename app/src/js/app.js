@@ -20,6 +20,9 @@
 
   // ---- main-process bridge (electron/preload.js) -------------------------------------
   const host = window.cq;
+  // Wording that depends on the computer: "Mac user account" / "Windows account", and the full-screen key.
+  const IS_MAC = !!(host && host.platform === 'mac');
+  const ACCOUNT = IS_MAC ? 'Mac user account' : 'Windows account';
   const newRequestId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'r-' + Date.now().toString(36) + Math.random().toString(36).slice(2));
 
   /** Call the data layer; shows a message and rethrows if it refuses. */
@@ -394,10 +397,22 @@
       const table = $('#entry-table');
       const rows = $$('tbody tr', table);
 
-      function store() {
-        draft.dirty = true; state.drafts[a.id] = draft;
+      // The draft is written to disk once typing pauses (not on every key), and straight away when the
+      // grid is left or saved: far fewer disk writes, and Save never waits behind a queue of draft writes.
+      let draftTimer = null;
+      function writeDraft() {
+        if (!draftTimer) return;
+        clearTimeout(draftTimer); draftTimer = null;
         host.call('saveDraft', { assessmentId: a.id, draft }).catch((e) => toast('Draft not saved: ' + cleanError(e)));
       }
+      function store() {
+        draft.dirty = true; state.drafts[a.id] = draft;
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(writeDraft, 600);
+      }
+      cleanups.push(writeDraft);
+      window.addEventListener('beforeunload', writeDraft);
+      cleanups.push(() => window.removeEventListener('beforeunload', writeDraft));
 
       function paint() {
         const per = previewTargets(a, draft);
@@ -518,10 +533,11 @@
       const saveBtn = $('#save-btn');
       saveBtn.addEventListener('click', async () => {
         saveBtn.disabled = true; // prevents double submission; the request id also makes repeats harmless
+        clearTimeout(draftTimer); draftTimer = null; // saving replaces the draft; a late draft write must not bring it back
         try {
           const r = await saveResults(a, draft);
           location.hash = '#/rewards/' + r.reportId;
-        } catch (e) { saveBtn.disabled = false; }
+        } catch (e) { saveBtn.disabled = false; store(); }
       });
 
       paint();
@@ -1036,7 +1052,7 @@
       $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; saveDisplay(); render(); });
       $('#dc-fs').addEventListener('click', () => {
         if (document.fullscreenElement) document.exitFullscreen();
-        else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast('Full screen not available here — try F11'));
+        else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => toast(IS_MAC ? 'Full screen not available here — try Control-Command-F' : 'Full screen not available here — try F11'));
       });
       $('#dc-cele').addEventListener('click', () => this.celebrate(true));
       if (IS_DISPLAY_WINDOW) $('.dc-exit').addEventListener('click', (ev) => { ev.preventDefault(); window.close(); });
@@ -1201,7 +1217,7 @@
           <p class="muted small">Automatic backups (this computer)</p><p class="path">${esc(b.backupDir || '')}</p>
           <div class="row"><button type="button" class="btn btn-ghost btn-sm" id="open-folder">Open backups folder</button>
           <button type="button" class="btn btn-ghost btn-sm" id="check-data">Check data</button></div>
-          <p class="muted small">Not encrypted: anyone with access to this Windows account, the disk, or a backup file can read pupil names and scores.</p>
+          <p class="muted small">Not encrypted: anyone with access to this ${ACCOUNT}, the disk, or a backup file can read pupil names and scores.${IS_MAC ? ' FileVault (in System Settings) adds device-level protection if you or your school turn it on.' : ''}</p>
         </section>
       </div>
       <section class="card">
@@ -1256,7 +1272,7 @@
       <section class="setup">
         <div class="setup-head">${A.character({ archetype: 'mage', skin: 2, hair: '#2e1c12', hairStyle: 2 }, 3, { size: 96 })}
           <div><h1>Welcome to Classroom Quest</h1><p class="muted">Set up your classroom. You can add more grades, sections and subjects later.</p></div></div>
-        <div class="notice">${icon('users')}<div><strong>This workspace belongs to this Windows account.</strong> Everyone who uses this Windows account shares it. Each teacher should use their own Windows account.</div></div>
+        <div class="notice">${icon('users')}<div><strong>This workspace belongs to this ${ACCOUNT}.</strong> Everyone who uses this ${ACCOUNT} shares it. Each teacher should use their own ${ACCOUNT}.</div></div>
         <form class="card" id="setup-form" novalidate>
           <div class="row">
             <div class="field grow"><label for="su-teacher">Your name</label><input id="su-teacher" required maxlength="80" placeholder="e.g. Ms. Reyes"></div>
@@ -1888,7 +1904,7 @@
         <label class="field grow"><span>School (optional)</span><input name="schoolName" maxlength="120" value="${esc(state.classInfo.school || '')}"></label>
         <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Save profile</button></div>
       </form>
-      <p class="muted small">This workspace belongs to this Windows account. Everyone who uses this Windows account shares it.</p>
+      <p class="muted small">This workspace belongs to this ${ACCOUNT}. Everyone who uses this ${ACCOUNT} shares it.</p>
     </section>`;
   }
 

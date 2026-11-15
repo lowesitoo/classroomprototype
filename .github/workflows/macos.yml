@@ -1,0 +1,59 @@
+# Builds and tests Classroom Quest on Apple Silicon (GitHub's macos-14 runners are arm64).
+# Not active yet: the repository has no GitHub remote. Once pushed, run it from the Actions tab
+# (workflow_dispatch) or on pushes to main. It produces an ad-hoc-signed .dmg as an artifact;
+# a Developer ID signed and notarized build needs the secrets described in
+# docs/macos-compatibility-report.md (never commit certificates).
+name: macOS (Apple Silicon)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-14
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Check architecture (expect arm64)
+        run: |
+          uname -m
+          node -p "process.arch"
+      - name: Unit tests
+        run: npm test
+      - name: Browser demo tests (must stay unchanged)
+        working-directory: .
+        run: node --test tests/
+      - name: Package the app (ad-hoc signed, arm64)
+        run: npm run build:dir:mac
+      - name: Inspect the bundle (arm64 only, ad-hoc signature, no x86 binaries)
+        run: |
+          APP="dist/mac-arm64/Classroom Quest.app"
+          file "$APP/Contents/MacOS/Classroom Quest"
+          lipo -archs "$APP/Contents/MacOS/Classroom Quest"
+          codesign -dv "$APP" 2>&1 | head -20
+          find "$APP" -type f -perm -u+x -exec file {} \; | grep -i "x86_64" && exit 1 || echo "no x86_64 binaries"
+      - name: Journey tests (real app + packaged app)
+        run: npm run test:journeys
+      - name: Release checks (fuses on the packaged app)
+        run: node --test tests/release.test.js
+      - name: Build the .dmg (ad-hoc signed)
+        run: npm run dist:mac:adhoc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: classroom-quest-macos-arm64
+          path: |
+            app/dist/*.dmg
+            app/dist/*.zip
+          retention-days: 14

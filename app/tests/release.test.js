@@ -6,11 +6,12 @@ const os = require('os');
 const path = require('path');
 const W = require('../db/workspace.js');
 
-const EXE = path.join(__dirname, '..', 'dist', 'win-unpacked', 'Classroom Quest.exe');
+const { PACKAGED_EXE: EXE } = require('./journeys/harness.js');
 
 test('the packaged exe has the hardening fuses set as configured', { skip: !fs.existsSync(EXE) && 'no unpacked build (run npm run build:dir)' }, async () => {
   const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
-  const wire = await getCurrentFuseWire(EXE);
+  // macOS: the fuses live in the framework inside the .app bundle, which @electron/fuses finds from the bundle path.
+  const wire = await getCurrentFuseWire(process.platform === 'darwin' ? EXE.replace(/\/Contents\/MacOS\/[^/]+$/, '') : EXE);
   const on = (opt) => wire[opt] === '1'.charCodeAt(0) || wire[opt] === 1 || wire[opt] === '1';
   assert.equal(on(FuseV1Options.RunAsNode), false, 'ELECTRON_RUN_AS_NODE cannot turn the app into Node');
   assert.equal(on(FuseV1Options.EnableNodeOptionsEnvironmentVariable), false, 'NODE_OPTIONS is ignored');

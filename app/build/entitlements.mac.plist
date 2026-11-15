@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for Classroom Quest on macOS.
+  Only what Electron's JavaScript engine needs. No camera, microphone, network-server,
+  location, contacts or file-system entitlements: files are only reached through the
+  native Open/Save dialogs the teacher uses.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+</dict>
+</plist>
