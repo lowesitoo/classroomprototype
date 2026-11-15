@@ -13,6 +13,10 @@ const path = require('path');
 
 const APP_DIR = path.resolve(__dirname, '..', '..');
 const ELECTRON = (() => { try { return require('electron'); } catch (e) { return null; } })(); // path to electron.exe
+/** The packaged app built by build:dir (Windows) or build:dir:mac (macOS, Apple Silicon). */
+const PACKAGED_EXE = process.platform === 'darwin'
+  ? path.join(__dirname, '..', '..', 'dist', 'mac-arm64', 'Classroom Quest.app', 'Contents', 'MacOS', 'Classroom Quest')
+  : path.join(__dirname, '..', '..', 'dist', 'win-unpacked', 'Classroom Quest.exe');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function freePort() {
@@ -125,7 +129,7 @@ async function launchApp(dataDir, opts) {
   const env = { CQ_DATA_DIR: dataDir, CQ_TEST_AUTOMATION: '1', CQ_TEST_DIALOG_FILE: dialogFile };
   if (exe) {
     const port = await freePort();
-    const proc = spawn(exe, ['--remote-debugging-port=' + port], { env: Object.assign({}, process.env, env), stdio: 'ignore' });
+    const proc = spawn(exe, ['--remote-debugging-port=' + port].concat((opts && opts.args) || []), { env: Object.assign({}, process.env, env), stdio: 'ignore' });
     const exited = new Promise((res) => proc.on('exit', res));
     const pages = new Map();
     const handle = {
@@ -156,4 +160,4 @@ async function ready(page) {
   await waitFor(() => page.eval('!!(window.CQ && window.CQ.state && document.querySelector("#view").children.length)'), 'app ready');
 }
 
-module.exports = { APP_DIR, ELECTRON, launch, launchApp, ready, waitFor, sleep, tempDir, freePort, closeAll };
+module.exports = { APP_DIR, ELECTRON, PACKAGED_EXE, launch, launchApp, ready, waitFor, sleep, tempDir, freePort, closeAll };

@@ -10,6 +10,9 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { createDataManager } = require('./data-manager.js');
+const { menuTemplate, projectorDisplay, friendlyFileError } = require('./platform.js');
+
+const IS_MAC = process.platform === 'darwin';
 
 // Developers/tests can point the app at a throwaway data folder.
 if (process.env.CQ_DATA_DIR) app.setPath('userData', path.resolve(process.env.CQ_DATA_DIR));
@@ -74,7 +77,7 @@ function isAppPage(url) { return typeof url === 'string' && url.split(/[?#]/)[0]
 
 function createMainWindow() {
   mainWin = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 1024, minHeight: 680, show: false,
+    width: 1440, height: 900, minWidth: 900, minHeight: 560, show: false, // fits a 13-inch MacBook at "larger text" scaling
     title: 'Classroom Quest', backgroundColor: '#f5efe2', webPreferences,
   });
   mainWin.loadFile(INDEX, { hash: '/dashboard' });
@@ -89,8 +92,8 @@ function createMainWindow() {
 function openDisplayWindow() {
   if (data.state !== 'ready') return;
   if (displayWin && !displayWin.isDestroyed()) { displayWin.show(); displayWin.focus(); return; }
-  const here = screen.getDisplayMatching(mainWin.getBounds());
-  const other = screen.getAllDisplays().find((d) => d.id !== here.id);
+  const here = mainWin ? screen.getDisplayMatching(mainWin.getBounds()) : screen.getPrimaryDisplay();
+  const other = projectorDisplay(screen.getAllDisplays(), here.id);
   const b = (other || here).workArea;
   displayWin = new BrowserWindow({
     x: b.x + 40, y: b.y + 40, width: Math.min(1280, b.width - 80), height: Math.min(800, b.height - 80),
@@ -99,6 +102,25 @@ function openDisplayWindow() {
   displayWin.loadFile(INDEX, { hash: '/display', query: { window: 'display' } });
   if (other) displayWin.once('ready-to-show', () => displayWin.setFullScreen(true));
   displayWin.on('closed', () => { displayWin = null; });
+}
+
+/**
+ * The projector was unplugged: bring its window back to the teacher's screen as a normal window.
+ * (macOS and Windows usually move windows themselves, but a full-screen window can be left in an
+ * empty Space or off-screen.)
+ */
+function onDisplayRemoved() {
+  if (!displayWin || displayWin.isDestroyed()) return;
+  const remaining = screen.getAllDisplays();
+  const b = displayWin.getBounds();
+  const visible = remaining.some((d) => b.x < d.bounds.x + d.bounds.width && b.x + b.width > d.bounds.x && b.y < d.bounds.y + d.bounds.height && b.y + b.height > d.bounds.y);
+  if (visible && !displayWin.isFullScreen()) return;
+  const home = (mainWin ? screen.getDisplayMatching(mainWin.getBounds()) : screen.getPrimaryDisplay()).workArea;
+  const place = () => {
+    if (!displayWin || displayWin.isDestroyed()) return;
+    displayWin.setBounds({ x: home.x + 40, y: home.y + 40, width: Math.min(1280, home.width - 80), height: Math.min(800, home.height - 80) });
+  };
+  if (displayWin.isFullScreen()) { displayWin.once('leave-full-screen', place); displayWin.setFullScreen(false); } else place();
 }
 
 function broadcast(channel, exceptContents) {
@@ -151,7 +173,11 @@ function registerIpc() {
       filters: [{ name: 'Classroom Quest backup', extensions: ['cqbackup'] }],
     });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
-    data.exportTo(res.filePath);
+    try { data.exportTo(res.filePath); } catch (e) {
+      const error = friendlyFileError(e, 'save the backup');
+      await ask.message(parentOf(ev), { type: 'error', title: 'Backup not saved', message: error, detail: 'No backup file was created. Your classroom data is unchanged.' });
+      return { ok: false, error };
+    }
     return { ok: true };
   });
 
@@ -222,7 +248,17 @@ function registerIpc() {
       filters: [{ name: 'CSV (Excel)', extensions: ['csv'] }],
     });
     if (res.canceled || !res.filePath) return { ok: false, canceled: true };
-    fs.writeFileSync(res.filePath, out.csv, 'utf8');
+    const tmp = res.filePath + '.partial';
+    try {
+      fs.writeFileSync(tmp, out.csv, 'utf8');
+      if (fs.readFileSync(tmp, 'utf8') !== out.csv) throw Object.assign(new Error('the saved file could not be read back'), { code: 'EVERIFY' });
+      fs.renameSync(tmp, res.filePath);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch (x) { /* nothing written */ }
+      const error = friendlyFileError(e, 'save the pupil list');
+      await ask.message(parentOf(ev), { type: 'error', title: 'Pupil list not saved', message: error });
+      return { ok: false, error };
+    }
     return { ok: true, count: out.count, file: path.basename(res.filePath) };
   });
 
@@ -236,7 +272,7 @@ app.on('web-contents-created', (ev, contents) => {
   contents.on('will-attach-webview', (e) => e.preventDefault());
   if (!app.isPackaged) {
     contents.on('before-input-event', (e, input) => {
-      if (input.control && input.shift && input.key.toLowerCase() === 'i') contents.toggleDevTools();
+      if ((input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i') contents.toggleDevTools();
     });
   }
 });
@@ -264,23 +300,41 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
-  Menu.setApplicationMenu(null);
+  // macOS: a standard menu (⌘C/⌘V/⌘Q work in every field). Windows: no menu bar, as before.
+  const template = menuTemplate(process.platform, { appName: app.getName(), isDev: !app.isPackaged,
+    onOpenDisplay: () => openDisplayWindow(), onOpenBackups: () => { fs.mkdirSync(data.paths.backups, { recursive: true }); shell.openPath(data.paths.backups); } });
+  Menu.setApplicationMenu(template ? Menu.buildFromTemplate(template) : null);
   session.defaultSession.setPermissionRequestHandler((wc, permission, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   // Offline by design: the app only ever loads its own packaged files. Anything else is refused.
   session.defaultSession.webRequest.onBeforeRequest((details, cb) => cb({ cancel: !/^(file|data|blob|devtools):/i.test(details.url) }));
-  data = createDataManager({ dir: app.getPath('userData') }); // %APPDATA%\Classroom Quest
+  // %APPDATA%\Classroom Quest on Windows; ~/Library/Application Support/Classroom Quest on macOS.
+  data = createDataManager({ dir: app.getPath('userData') });
   if (!openDataOrRecover()) { app.quit(); return; }
   registerIpc();
   autoBackup();
   setInterval(autoBackup, 60 * 60 * 1000);
   createMainWindow();
+  screen.on('display-removed', onDisplayRemoved);
 });
 
+/** Close the database once, after a last daily backup if one is due. */
+let shutDown = false;
+function shutdown() {
+  if (shutDown || !data) return;
+  shutDown = true;
+  try { data.autoBackupIfDue(); } catch (e) { /* recorded in settings; shown next start */ }
+  data.close();
+}
+
+// macOS: closing the window keeps Classroom Quest in the Dock; clicking the Dock icon reopens it.
+// ⌘Q (or Quit in the Dock menu) quits. Windows: closing the last window quits, as before.
 app.on('window-all-closed', () => {
-  if (data) {
-    try { data.autoBackupIfDue(); } catch (e) { /* recorded in settings; shown next start */ }
-    data.close();
-  }
+  if (IS_MAC) { autoBackup(); return; }
+  shutdown();
   app.quit();
 });
+app.on('activate', () => {
+  if (!mainWin && data && !shutDown) createMainWindow();
+});
+app.on('will-quit', shutdown);

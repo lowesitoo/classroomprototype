@@ -604,3 +604,27 @@ label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-
 #global-banner { padding: 12px 32px 0; }
 #global-banner .notice.banner { margin: 0; }
 body.mode-display #global-banner, body.mode-setup #global-banner { display: none; }
+/* Short screens (a 13-inch MacBook at "larger text" scaling, small laptop windows): tighter spacing so the
+   score grid starts higher, and a sidebar that scrolls instead of cutting off "Back up now". */
+@media (max-height: 760px) {
+  .sidebar { overflow-y: auto; gap: 14px; }
+  .nav a { padding-top: 8px; padding-bottom: 8px; }
+  .view { padding-top: 16px; gap: 14px; }
+  .page-head h1 { font-size: 24px; }
+  .page-head .sub { display: none; }
+  .card { padding: 14px 18px; }
+}
+@media (max-height: 620px) {
+  .brand-art { width: 40px; height: 44px; }
+  .nav { gap: 2px; }
+  .nav a { padding-top: 6px; padding-bottom: 6px; }
+  .sidebar-foot p { margin-bottom: 6px; }
+}
+/* Idle cost: every animated character repaints 60 times a second (measured: ~50% of a CPU core with the
+   window idle on screen). On the teacher's screens characters stay still and come alive on hover or in a
+   hero's detail view; the classroom display keeps its animation for the class. */
+body:not(.mode-display) :is(.cq-pulse, .cq-bob, .cq-tw) { animation-play-state: paused; }
+body:not(.mode-display) :is(.hero-card:hover, .modal, .person:hover) :is(.cq-pulse, .cq-bob, .cq-tw) { animation-play-state: running; }
+/* Classroom display: the spotlight hero and celebrations animate; the many small characters in the side
+   panels and the class strip stay still (they cost most of the GPU time while projecting). */
+body.mode-display :is(.d-party, .d-list, .d-lb-list, .d-excel-row) :is(.cq-pulse, .cq-bob, .cq-tw) { animation-play-state: paused; }
