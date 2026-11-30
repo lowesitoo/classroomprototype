@@ -721,7 +721,8 @@ test('projector window: celebrates, no raw scores, settings sync, closes', { ski
   for (const r of new Set(raw)) assert.equal(shown.includes(r), false, 'raw score ' + r + ' shown');
   await disp.eval(`document.querySelector('#dc-lb').click(), 1`);
   await H.waitFor(() => main.eval(`CQ.state.display.leaderboard === false`), 'setting synced to the main window');
-  await disp.eval(`document.querySelector('.dc-exit').click(), 1`);
+  // Click after this call returns: the window closes at once, which could drop the reply (flaky "page closed").
+  await disp.eval(`setTimeout(() => document.querySelector('.dc-exit').click(), 50), 1`);
   await H.waitFor(async () => !(await (await fetch(`http://127.0.0.1:${app.port}/json`)).json()).some((t) => t.url.includes('window=display')), 'display closed');
   assert.deepEqual(main.errors().concat(disp.errors()), []);
 });
@@ -849,7 +850,8 @@ test('M7: the packaged app — full teacher workflow, projector lock-down, offli
   assert.equal(await disp.eval('CQ.state'), null);
   assert.doesNotMatch(await disp.eval('JSON.stringify(CQ.display)'), /"(score|max|results|detail|ledger)"/);
   assert.match(await disp.eval(`window.cq.call('getClassView', {}).then(() => 'allowed', (e) => e.message)`), /not available in the classroom display/);
-  await disp.eval(`document.querySelector('.dc-exit').click(), 1`);
+  // Click after this call returns: the window closes at once, which could drop the reply (flaky "page closed").
+  await disp.eval(`setTimeout(() => document.querySelector('.dc-exit').click(), 50), 1`);
 
   // File paths from the screens can't escape the backups folder; unknown requests are refused.
   assert.match(JSON.stringify(await page.eval(`window.cq.restoreLocal('..\\\\..\\\\classroom-quest.db')`)), /Backup not found/);

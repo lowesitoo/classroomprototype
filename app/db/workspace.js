@@ -307,7 +307,7 @@ function createWorkspace(db, file) {
     };
     const slim = (b) => b && {
       id: b.id,
-      levelUps: b.levelUps.filter((l) => roster.has(l.sid)).map((l) => ({ sid: l.sid, to: l.to, title: l.title })),
+      levelUps: b.levelUps.filter((l) => roster.has(l.sid)).map((l) => ({ sid: l.sid, from: l.from, to: l.to, title: l.title })),
       unlocks: b.unlocks.filter((u) => roster.has(u.sid)).map((u) => ({ sid: u.sid, item: { name: u.item.name } })),
       achievements: b.achievements.filter((x) => roster.has(x.sid)).map((x) => ({ sid: x.sid, id: x.id })),
     };
@@ -317,7 +317,7 @@ function createWorkspace(db, file) {
       for (const l of b.levelUps) {
         if (!roster.has(l.sid) || celebrations.some((x) => x.sid === l.sid)) continue;
         const u = b.unlocks.filter((x) => x.sid === l.sid).pop();
-        celebrations.push({ sid: l.sid, to: l.to, title: l.title, unlock: u ? u.item.name : null });
+        celebrations.push({ sid: l.sid, from: l.from, to: l.to, title: l.title, unlock: u ? u.item.name : null });
       }
       if (celebrations.length >= 6) break;
     }

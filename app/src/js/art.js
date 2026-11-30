@@ -8,12 +8,13 @@
 
   const SKIN = ['#ffdfc4', '#f0c08f', '#d49a6a', '#a8693f', '#6e4127'];
   const ARCH = {
-    knight:   { name: 'Knight',   main: '#3d6fd6', dark: '#24448f', accent: '#cfd8ea', pop: '#ff5d5d' },
-    mage:     { name: 'Mage',     main: '#7b4fd6', dark: '#4b2b94', accent: '#ffd166', pop: '#5ce1e6' },
-    ranger:   { name: 'Ranger',   main: '#2f9e5b', dark: '#1d6b3c', accent: '#b4834a', pop: '#ffd166' },
-    healer:   { name: 'Healer',   main: '#ff8fb1', dark: '#c2507a', accent: '#fff3b0', pop: '#7be0a5' },
-    brawler:  { name: 'Brawler',  main: '#e4572e', dark: '#a83516', accent: '#ffd23f', pop: '#3d6fd6' },
-    inventor: { name: 'Inventor', main: '#2bb3b1', dark: '#1a7674', accent: '#f4a259', pop: '#ff8fb1' },
+    // aura / aura2: the glow colours; mote: the shape that floats up (see mote()).
+    knight:   { name: 'Knight',   main: '#3d6fd6', dark: '#24448f', accent: '#cfd8ea', pop: '#ff5d5d', aura: '#5cc8ff', aura2: '#fff3a8', mote: 'shield' },
+    mage:     { name: 'Mage',     main: '#7b4fd6', dark: '#4b2b94', accent: '#ffd166', pop: '#5ce1e6', aura: '#b07cff', aura2: '#7ff3ff', mote: 'star' },
+    ranger:   { name: 'Ranger',   main: '#2f9e5b', dark: '#1d6b3c', accent: '#b4834a', pop: '#ffd166', aura: '#5fe08a', aura2: '#e8ff8a', mote: 'leaf' },
+    healer:   { name: 'Healer',   main: '#ff8fb1', dark: '#c2507a', accent: '#fff3b0', pop: '#7be0a5', aura: '#ff8fd0', aura2: '#fff0a8', mote: 'heart' },
+    brawler:  { name: 'Brawler',  main: '#e4572e', dark: '#a83516', accent: '#ffd23f', pop: '#3d6fd6', aura: '#ff8a3d', aura2: '#ffe14d', mote: 'flame' },
+    inventor: { name: 'Inventor', main: '#2bb3b1', dark: '#1a7674', accent: '#f4a259', pop: '#ff8fb1', aura: '#3fe0d0', aura2: '#ffc46b', mote: 'gear' },
   };
   const GOLD = '#f5c542';
   let uid = 0;
@@ -109,6 +110,62 @@
     return `<path class="${cls || ''}" d="M${cx} ${cy - r} Q${cx + r * 0.2} ${cy - r * 0.2} ${cx + r} ${cy} Q${cx + r * 0.2} ${cy + r * 0.2} ${cx} ${cy + r} Q${cx - r * 0.2} ${cy + r * 0.2} ${cx - r} ${cy} Q${cx - r * 0.2} ${cy - r * 0.2} ${cx} ${cy - r} Z" fill="#fff6c2"/>`;
   }
 
+  // ---- Auras ------------------------------------------------------------------
+  // Every hero has an aura from Level 1. It grows with each evolution stage (Engine.STAGES):
+  // a soft glow, then floating particles, light rays, flames, and a golden legendary blaze.
+  const AURA_TIERS = [
+    { minLevel: 1, name: 'Spark' },
+    { minLevel: 3, name: 'Glow' },
+    { minLevel: 5, name: 'Radiance' },
+    { minLevel: 7, name: 'Blaze' },
+    { minLevel: 10, name: 'Legendary Aura' },
+  ];
+  function auraTier(level) {
+    let i = 0;
+    AURA_TIERS.forEach((t, k) => { if (level >= t.minLevel) i = k; });
+    const next = AURA_TIERS[i + 1] || null;
+    return { tier: i, name: AURA_TIERS[i].name, next: next && { name: next.name, level: next.minLevel } };
+  }
+  const n1 = (v) => Number(v.toFixed(1));
+  function mote(kind, x, y, r, fill) {
+    switch (kind) {
+      case 'shield': return `<path d="M${n1(x - r)} ${n1(y - r)} H${n1(x + r)} V${y} Q${n1(x + r)} ${n1(y + r)} ${x} ${n1(y + r * 1.4)} Q${n1(x - r)} ${n1(y + r)} ${n1(x - r)} ${y} Z" fill="${fill}"/>`;
+      case 'star': return star(x, y, r * 1.3, fill);
+      case 'leaf': return `<path d="M${x} ${n1(y + r * 1.3)} Q${n1(x - r * 1.4)} ${y} ${x} ${n1(y - r * 1.3)} Q${n1(x + r * 1.4)} ${y} ${x} ${n1(y + r * 1.3)} Z" fill="${fill}"/>`;
+      case 'heart': return `<path d="M${x} ${n1(y + r)} C${n1(x - r * 2)} ${n1(y - r * 0.2)} ${n1(x - r * 0.8)} ${n1(y - r * 1.6)} ${x} ${n1(y - r * 0.5)} C${n1(x + r * 0.8)} ${n1(y - r * 1.6)} ${n1(x + r * 2)} ${n1(y - r * 0.2)} ${x} ${n1(y + r)} Z" fill="${fill}"/>`;
+      case 'flame': return `<path d="M${x} ${n1(y - r * 1.5)} Q${n1(x + r * 1.3)} ${y} ${n1(x + r * 0.6)} ${n1(y + r)} Q${x} ${n1(y + r * 1.4)} ${n1(x - r * 0.6)} ${n1(y + r)} Q${n1(x - r * 1.3)} ${y} ${x} ${n1(y - r * 1.5)} Z" fill="${fill}"/>`;
+      case 'gear': return `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${fill}" stroke-width="${n1(r * 0.7)}" stroke-dasharray="${n1(r * 0.8)} ${n1(r * 0.55)}"/>`;
+    }
+    return `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
+  }
+  /** Behind the hero: glow, rays, flames, ground ring. `rich` = room for details (larger sizes). */
+  function auraBack(c, level, id, rich) {
+    const t = auraTier(level).tier;
+    const legend = t === 4;
+    const out = [];
+    out.push(`<ellipse class="cq-pulse" cx="60" cy="88" rx="${40 + t * 4}" ry="${52 + t * 4}" fill="url(#${id}g)" opacity="${Math.min(1, 0.8 + t * 0.06).toFixed(2)}"/>`);
+    if (rich && t >= 2) {
+      const n = legend ? 12 : 8;
+      const rays = Array.from({ length: n }, (_, i) => `<path d="M60 84 L52 26 Q60 22 68 26 Z" transform="rotate(${(360 / n) * i + 22} 60 84)"/>`).join('');
+      out.push(`<g class="cq-spin" fill="url(#${id}r)" opacity="${legend ? 0.95 : 0.75}">${rays}</g>`);
+    }
+    if (rich && t >= 3) {
+      out.push(`<path class="cq-flicker" d="M22 138 Q10 104 26 72 Q32 90 40 80 Q38 52 50 38 Q52 58 60 20 Q68 58 70 38 Q82 52 80 80 Q88 90 94 72 Q110 104 98 138 Z" fill="${legend ? GOLD : c.aura}" opacity=".62"/>`
+        + `<path class="cq-flicker cq-d2" d="M32 138 Q24 110 36 90 Q42 100 47 90 Q48 70 60 50 Q72 70 73 90 Q78 100 84 90 Q96 110 88 138 Z" fill="${legend ? '#fff3a8' : c.aura2}" opacity=".55"/>`);
+    }
+    out.push(`<ellipse class="cq-ring" cx="60" cy="141" rx="${24 + t * 3}" ry="${n1(5 + t * 0.6)}" fill="none" stroke="${legend ? GOLD : c.aura}" stroke-width="${t >= 2 ? 2.5 : 1.8}" opacity=".85"/>`);
+    return out.join('');
+  }
+  /** In front of the hero: particles in the archetype's theme floating up, more at each stage. */
+  function auraFront(c, level, rich) {
+    const t = auraTier(level).tier;
+    if (!rich || t < 1) return '';
+    const spots = [[24, 118], [96, 112], [32, 86], [90, 78], [16, 98], [104, 94], [44, 124], [78, 128]];
+    const n = [0, 3, 4, 6, 8][t];
+    const cols = t === 4 ? [GOLD, '#fff3a8'] : [c.aura, c.aura2];
+    return spots.slice(0, n).map(([x, y], i) => `<g class="cq-rise cq-r${i % 5}" opacity=".95">${mote(c.mote, x, y, 3.6 + (i % 3) * 0.9, cols[i % 2])}</g>`).join('');
+  }
+
   function companion(arch, c) {
     return `<g class="cq-bob">
       <ellipse cx="18" cy="134" rx="12" ry="10" fill="${c.pop}" stroke="${c.dark}" stroke-width="1.5"/>
@@ -119,7 +176,8 @@
 
   /**
    * character({archetype, skin, hair, hairStyle}, level, {size, locked, title})
-   * Layers by level: 2 scarf · 3 cape · 4 trim · 5 armor+gear · 6 pauldrons · 7 aura · 8 companion · 9 sparkles · 10 crown+wings.
+   * Layers by level: 2 scarf · 3 cape · 4 trim · 5 armor+gear · 6 pauldrons · 7 aura flames · 8 companion · 9 sparkles · 10 crown+wings.
+   * The aura (auraTier) grows at every evolution stage; opts.aura === false leaves it out.
    */
   function character(s, level, opts) {
     opts = opts || {};
@@ -131,12 +189,15 @@
     const parts = [];
 
     parts.push(`<defs>
-      <radialGradient id="${id}a"><stop offset="0" stop-color="${c.accent}" stop-opacity=".75"/><stop offset=".6" stop-color="${c.main}" stop-opacity=".25"/><stop offset="1" stop-color="${c.main}" stop-opacity="0"/></radialGradient>
       <linearGradient id="${id}w" x1="0" x2="1"><stop offset="0" stop-color="#fffbe6"/><stop offset="1" stop-color="${GOLD}"/></linearGradient>
       <linearGradient id="${id}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c.main}"/><stop offset="1" stop-color="${c.dark}"/></linearGradient>
+      <radialGradient id="${id}g"><stop offset="0" stop-color="${L(10) ? '#fff3a8' : c.aura2}" stop-opacity="1"/><stop offset=".5" stop-color="${L(10) ? GOLD : c.aura}" stop-opacity=".8"/><stop offset="1" stop-color="${L(10) ? GOLD : c.aura}" stop-opacity="0"/></radialGradient>
+      <radialGradient id="${id}r" gradientUnits="userSpaceOnUse" cx="60" cy="84" r="60"><stop offset=".2" stop-color="${L(10) ? '#fff3a8' : c.aura2}" stop-opacity="1"/><stop offset="1" stop-color="${L(10) ? GOLD : c.aura}" stop-opacity="0"/></radialGradient>
     </defs>`);
+    const withAura = opts.aura !== false;
+    const rich = (opts.size || 120) >= 56;
+    if (withAura) parts.push(auraBack(c, level, id, rich));
     parts.push('<ellipse cx="60" cy="141" rx="30" ry="6" fill="#000" opacity=".16"/>');
-    if (L(7)) parts.push(`<circle class="cq-pulse" cx="60" cy="84" r="58" fill="url(#${id}a)"/>`);
     parts.push(`<g transform="translate(60 140) scale(${scale}) translate(-60 -140)">`);
     if (L(10)) {
       const wing = `<path d="M50 78 C28 50 4 56 6 82 C16 78 22 90 32 86 C26 96 40 100 50 92 Z" fill="url(#${id}w)" stroke="${GOLD}" stroke-width="1.5"/>`;
@@ -169,6 +230,7 @@
     parts.push(gear(s.archetype, c, level, skin));
     parts.push('</g>');
     if (L(8)) parts.push(companion(s.archetype, c));
+    if (withAura) parts.push(auraFront(c, level, rich));
     if (L(9)) parts.push(sparkle(18, 46, 6, 'cq-tw') + sparkle(104, 28, 5, 'cq-tw cq-d2') + sparkle(100, 96, 4, 'cq-tw cq-d3') + sparkle(14, 96, 4, 'cq-tw cq-d1'));
 
     const cls = ['cq-char', opts.locked ? 'is-locked' : '', level >= 10 ? 'is-legend' : ''].join(' ');
@@ -203,5 +265,5 @@
       <text x="17" y="20" text-anchor="middle" dominant-baseline="central" font-family="Fredoka, Nunito, sans-serif" font-weight="700" font-size="${level >= 10 ? 13 : 15}" fill="${legend ? '#3b2f7a' : '#fff'}">${level}</text></svg>`;
   }
 
-  root.Art = { ARCH, SKIN, character, coin, xpGem, badge, levelShield, star };
+  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, character, coin, xpGem, badge, levelShield, star };
 })(window);

@@ -70,6 +70,11 @@
     return mode === 'short' ? s.displayName : s.name;
   }
   function charOf(s, size, extra) { return A.character(s, summary(s.id).appearanceLevel, Object.assign({ size }, extra || {})); }
+  /** "Aura upgraded" when a level-up crosses into a new aura tier (art.js auraTier). */
+  function auraUp(from, to) {
+    const a = A.auraTier(to);
+    return from != null && A.auraTier(from).tier < a.tier ? a.name : null;
+  }
   function goldTag(n) { return `<span class="gold-amt">${A.coin(16)}${fmt(n)}</span>`; }
   function xpTag(n) { return `<span class="xp-amt">${A.xpGem(16)}${fmt(n)} XP</span>`; }
   function subjectChip(subj) { return `<span class="chip subj-${esc(subj.toLowerCase())}">${esc(subj)}</span>`; }
@@ -197,7 +202,7 @@
           <p>Every pupil's XP in ${esc(termName(questTerm))} powers the class goal. It starts fresh each term. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
           <div class="quest-bar ${questPct < 45 ? 'low' : ''}" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(qxp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
         </div>
-        <div class="hero-party">${state.students.slice().sort((a, b) => summary(b.id).level - summary(a.id).level).slice(0, 5).map((s, i) => `<div class="party-${i}">${charOf(s, 96)}</div>`).join('')}</div>
+        <div class="hero-party">${state.students.slice().sort((a, b) => summary(b.id).level - summary(a.id).level).slice(0, 5).map((s, i) => `<div class="party-${i}">${charOf(s, 120)}</div>`).join('')}</div>
       </section>
 
       <section class="stat-row">
@@ -763,8 +768,9 @@
             const s = student(l.sid);
             const un = batch.unlocks.filter((u) => u.sid === l.sid);
             return `<div class="levelup-card">
-              <div class="lu-art"><div class="lu-before">${A.character(s, l.from, { size: 70 })}<span>Lv ${l.from}</span></div><span class="lu-arrow">➜</span><div class="lu-after">${A.character(s, l.to, { size: 92 })}<span>Lv ${l.to}</span></div></div>
-              <div><strong>${esc(s.name)}</strong><div class="muted small">${esc(l.title)}</div>${un.map((u) => `<span class="tag ${u.item.major ? 'tag-violet' : 'tag-gold'}">✦ ${esc(u.item.name)}</span>`).join(' ')}</div></div>`;
+              <div class="lu-art"><div class="lu-before">${A.character(s, l.from, { size: 84 })}<span>Lv ${l.from}</span></div><span class="lu-arrow">➜</span><div class="lu-after">${A.character(s, l.to, { size: 120 })}<span>Lv ${l.to}</span></div></div>
+              <div><strong>${esc(s.name)}</strong><div class="muted small">${esc(l.title)}</div>${un.map((u) => `<span class="tag ${u.item.major ? 'tag-violet' : 'tag-gold'}">✦ ${esc(u.item.name)}</span>`).join(' ')}
+              ${auraUp(l.from, l.to) ? `<span class="tag tag-aura">✨ Aura upgraded: ${esc(auraUp(l.from, l.to))}</span>` : ''}</div></div>`;
           }).join('')}</div>` : '<p class="muted">No level changes in this save.</p>'}
           ${batch.levelDowns.length ? `<p class="muted small">Lowered by correction: ${batch.levelDowns.map((l) => `${esc(student(l.sid).name)} (Lv ${l.from}→${l.to})`).join(', ')}. Earned appearances are kept.</p>` : ''}
         </section>
@@ -921,7 +927,7 @@
           const ids = E.ACHIEVEMENTS.filter((x) => owned[x.id]).map((x) => x.id);
           return `<a class="hero-card stage-${sm.stage}" href="#/heroes/${s.id}">
             <div class="hc-top">${A.levelShield(sm.level, 34)}<span class="hc-gold">${A.coin(16)} ${fmt(sm.gold)}</span></div>
-            <div class="hc-art">${charOf(s, 118)}</div>
+            <div class="hc-art">${charOf(s, 150)}</div>
             <div class="hc-name">${esc(s.name)}</div>
             <div class="hc-title">${esc(sm.title)} · ${A.ARCH[s.archetype].name}</div>
             ${xpBar(sm, { compact: true })}
@@ -942,9 +948,10 @@
         <a class="modal-close" href="#/heroes" aria-label="Close">✕</a>
         <div class="m-grid">
           <div class="m-hero stage-${sm.stage}">
-            ${charOf(s, 210, { title: s.name })}
+            ${charOf(s, 260, { title: s.name })}
             <h2 id="m-title">${esc(s.name)}</h2>
             <div class="m-title">${A.levelShield(sm.level, 30)} <span>Level ${sm.level} · ${esc(sm.title)}</span></div>
+            ${(() => { const au = A.auraTier(sm.appearanceLevel); return `<div class="m-aura" style="--aura:${A.ARCH[s.archetype].aura}">✨ <strong>${esc(au.name)}</strong>${au.next ? ` <span class="muted small">· next: ${esc(au.next.name)} at Level ${au.next.level}</span>` : ' <span class="muted small">· the brightest aura!</span>'}</div>`; })()}
             ${xpBar(sm, { big: true })}
             <div class="m-stats"><span>${xpTag(sm.xp)}</span><span>${goldTag(sm.gold)} gold</span></div>
             <label class="field"><span class="muted small">Character (teacher-assigned)</span>
@@ -956,7 +963,7 @@
             <h3>Evolution</h3>
             <div class="evo-track">${STAGE_LEVELS.map((lv, i) => {
               const unlocked = sm.appearanceLevel >= lv;
-              return `<div class="evo-step ${unlocked ? 'on' : ''} ${sm.stage === i ? 'current' : ''}">${A.character(s, lv, { size: 66, locked: !unlocked })}<span>Lv ${lv}</span><strong>${esc(E.STAGES[i].name)}</strong>${unlocked ? '' : '<em>🔒 locked</em>'}</div>`;
+              return `<div class="evo-step ${unlocked ? 'on' : ''} ${sm.stage === i ? 'current' : ''}">${A.character(s, lv, { size: 80, locked: !unlocked })}<span>Lv ${lv}</span><strong>${esc(E.STAGES[i].name)}</strong><em class="evo-aura">${esc(A.auraTier(lv).name)}</em>${unlocked ? '' : '<em>🔒 locked</em>'}</div>`;
             }).join('')}</div>
             <h3>Level road &amp; cosmetic unlocks</h3>
             <ol class="road">${E.LEVELS.map((l) => {
@@ -1032,10 +1039,11 @@
             ${celebrations.length ? `<div class="spot-stage">${celebrations.map((c, i) => {
               const s = pupil(c.sid);
               return `<div class="spot-slide ${i === 0 ? 'on' : ''}">
-                <div class="spot-art">${A.character(s, c.to, { size: 250 })}</div>
+                <div class="spot-art">${A.character(s, c.to, { size: 290 })}</div>
                 <div class="spot-text"><div class="spot-name">${esc(nm(s)) || 'A hero'}</div>
                 <div class="spot-level">${A.levelShield(c.to, 54)} Level ${c.to}</div><div class="spot-title">${esc(c.title)}</div>
-                ${c.unlock ? `<div class="spot-unlock">✦ New look: ${esc(c.unlock)}</div>` : ''}</div></div>`;
+                ${c.unlock ? `<div class="spot-unlock">✦ New look: ${esc(c.unlock)}</div>` : ''}
+                ${auraUp(c.from, c.to) ? `<div class="spot-unlock spot-aura">✨ Aura upgraded: ${esc(auraUp(c.from, c.to))}</div>` : ''}</div></div>`;
             }).join('')}</div><div class="spot-dots">${celebrations.map((_, i) => `<span class="${i === 0 ? 'on' : ''}"></span>`).join('')}</div>`
               : '<p class="d-empty">Level-ups will appear here.</p>'}
           </section>
@@ -1043,7 +1051,7 @@
           <section class="d-panel d-rise">
             <h2>${icon('up')} Rising Stars</h2>
             <p class="d-sub">Personal growth this fortnight</p>
-            <ul class="d-list">${rising.map((x) => { const s = pupil(x.sid); return `<li>${art(s, 54)}<span class="d-nm">${esc(nm(s)) || '&nbsp;'}</span>${x.moments.map((m) => `<span class="d-tag ${m.startsWith('P') ? 'gold' : 'green'}">${m.startsWith('P') ? '★' : '↑'} ${esc(m)}</span>`).join('')}</li>`; }).join('') || '<li class="d-empty">Keep going — growth shows up here!</li>'}</ul>
+            <ul class="d-list">${rising.map((x) => { const s = pupil(x.sid); return `<li>${art(s, 64)}<span class="d-nm">${esc(nm(s)) || '&nbsp;'}</span>${x.moments.map((m) => `<span class="d-tag ${m.startsWith('P') ? 'gold' : 'green'}">${m.startsWith('P') ? '★' : '↑'} ${esc(m)}</span>`).join('')}</li>`; }).join('') || '<li class="d-empty">Keep going — growth shows up here!</li>'}</ul>
           </section>
 
           <section class="d-panel d-badges">
@@ -1054,18 +1062,18 @@
           <section class="d-panel d-excel">
             <h2>${icon('star')} Hall of Excellence</h2>
             <p class="d-sub">Outstanding work on recent quests</p>
-            <div class="d-excel-row">${excellence.map((s) => `<div class="d-ex">${art(s, 64)}<span>${esc(nm(s))}</span></div>`).join('')}</div>
+            <div class="d-excel-row">${excellence.map((s) => `<div class="d-ex">${art(s, 84)}<span>${esc(nm(s))}</span></div>`).join('')}</div>
           </section>
 
           ${opt.leaderboard ? `<section class="d-panel d-lb">
             <h2>${icon('crown')} Quest Leaders</h2>
             <p class="d-sub">XP earned in the last 14 days — everyone's XP counts toward the Class Quest</p>
-            <ol class="d-lb-list">${leaders.map((x, i) => { const s = pupil(x.sid); return `<li><span class="d-rank r${i + 1}">${i + 1}</span>${art(s, 46)}<span class="d-nm">${esc(nm(s)) || 'Hero'}</span><span class="d-lb-bar"><span style="width:${Math.round((x.xp / topXp) * 100)}%"></span></span><span class="d-lb-xp">${fmt(x.xp)} XP</span></li>`; }).join('')}</ol>
+            <ol class="d-lb-list">${leaders.map((x, i) => { const s = pupil(x.sid); return `<li><span class="d-rank r${i + 1}">${i + 1}</span>${art(s, 56)}<span class="d-nm">${esc(nm(s)) || 'Hero'}</span><span class="d-lb-bar"><span style="width:${Math.round((x.xp / topXp) * 100)}%"></span></span><span class="d-lb-xp">${fmt(x.xp)} XP</span></li>`; }).join('')}</ol>
           </section>` : ''}
         </main>
 
         <footer class="d-party" aria-label="Our guild">
-          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 64)}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
+          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 72)}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
         </footer>
 
         <div class="d-controls" role="toolbar" aria-label="Teacher display controls">
@@ -1128,9 +1136,10 @@
       const cards = last.levelUps.filter((l) => pupil(l.sid)).map((l) => {
         const s = pupil(l.sid);
         const u = last.unlocks.filter((x) => x.sid === l.sid).pop();
-        return `<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.character(s, l.to, { size: 240 })}
+        return `<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.character(s, l.to, { size: 300 })}
           <div class="cele-kicker">Level up!</div><div class="cele-name">${esc(nm(s)) || 'A hero'}</div>
-          <div class="cele-sub">reached Level ${l.to} · ${esc(l.title)}</div>${u ? `<div class="cele-unlock">✦ New look: ${esc(u.item.name)}</div>` : ''}</div>`;
+          <div class="cele-sub">reached Level ${l.to} · ${esc(l.title)}</div>${u ? `<div class="cele-unlock">✦ New look: ${esc(u.item.name)}</div>` : ''}
+          ${auraUp(l.from, l.to) ? `<div class="cele-unlock cele-aura">✨ Aura upgraded: ${esc(auraUp(l.from, l.to))}</div>` : ''}</div>`;
       });
       const shownBadges = last.achievements.filter((x) => x.id !== 'century' && x.id !== 'first_steps' && ACH[x.id]);
       if (shownBadges.length) {

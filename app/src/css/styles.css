@@ -277,7 +277,7 @@ tr.is-muted .score-in { background: #f4f0e6; }
 .chip-btn span { background: var(--violet-soft); border-radius: 99px; padding: 0 7px; margin-left: 4px; }
 .chip-btn.on { background: var(--royal); color: #fff; border-color: var(--royal); }
 .chip-btn.on span { background: rgba(255, 255, 255, .2); }
-.hero-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.hero-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
 .hero-card {
   position: relative; display: flex; flex-direction: column; gap: 6px; text-decoration: none; padding: 12px 14px 14px; border-radius: 18px;
   background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); transition: transform .15s, box-shadow .15s;
@@ -285,7 +285,7 @@ tr.is-muted .score-in { background: #f4f0e6; }
 .hero-card:hover { transform: translateY(-3px); box-shadow: 0 14px 28px -12px rgba(59, 42, 133, .35); }
 .hc-top { display: flex; justify-content: space-between; align-items: center; }
 .hc-gold { display: inline-flex; gap: 4px; align-items: center; font-weight: 800; color: #8a6200; font-size: 13px; }
-.hc-art { display: grid; place-items: end center; height: 150px; margin: -6px -14px 0; border-radius: 14px; background: radial-gradient(ellipse at 50% 90%, #efe6ff 0, transparent 70%); }
+.hc-art { display: grid; place-items: end center; height: 192px; margin: -6px -14px 0; border-radius: 14px; background: radial-gradient(ellipse at 50% 90%, #efe6ff 0, transparent 70%); }
 .stage-2 .hc-art { background: radial-gradient(ellipse at 50% 90%, #e2d6ff 0, transparent 70%); }
 .stage-3 .hc-art { background: radial-gradient(ellipse at 50% 85%, #fff0c2 0, #efe6ff 45%, transparent 75%); }
 .stage-4 { border-color: #f0d27a; background: linear-gradient(180deg, #fff9e6, #fffdf8 50%); }
@@ -337,6 +337,16 @@ tr.is-muted .score-in { background: #f4f0e6; }
 @keyframes cqPulse { 50% { opacity: .65; transform: scale(.94); } }
 @keyframes cqBob { 50% { transform: translateY(-3px); } }
 @keyframes cqTw { 50% { opacity: .25; } }
+/* Auras (art.js auraBack/auraFront). Negative delays: a paused aura still shows particles mid-flight. */
+.cq-spin { animation: cqSpin 26s linear infinite; transform-origin: 60px 84px; }
+.cq-ring { animation: cqRing 2.6s ease-in-out infinite; transform-origin: 60px 141px; }
+.cq-flicker { animation: cqFlicker 1.5s ease-in-out infinite alternate; transform-origin: 60px 136px; }
+.cq-rise { animation: cqRise 3.4s ease-in infinite; }
+.cq-r0 { animation-delay: -.4s; } .cq-r1 { animation-delay: -1.1s; } .cq-r2 { animation-delay: -1.8s; } .cq-r3 { animation-delay: -2.5s; } .cq-r4 { animation-delay: -3s; }
+@keyframes cqSpin { to { transform: rotate(360deg); } }
+@keyframes cqRing { 50% { transform: scale(1.12); opacity: .45; } }
+@keyframes cqFlicker { to { transform: scale(1.05, 1.1) skewX(2deg); opacity: .8; } }
+@keyframes cqRise { 0% { transform: translateY(6px); opacity: 0; } 20% { opacity: .95; } 100% { transform: translateY(-34px); opacity: 0; } }
 
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); opacity: 0; background: var(--royal-2); color: #fff; padding: 10px 18px; border-radius: 12px; font-weight: 800; z-index: 100; transition: .25s; box-shadow: 0 10px 24px -8px rgba(0, 0, 0, .4); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -462,19 +472,19 @@ body.mode-display .view { padding: 0; }
 .d-panel { overflow: hidden; display: flex; flex-direction: column; padding: 14px 18px; }
 .d-spot .spot-stage { min-height: 0; }
 .d-list li { flex-wrap: nowrap; }
-.d-list li svg.cq-char { width: 44px; height: 55px; }
+.d-list li svg.cq-char { width: 56px; height: 70px; }
 .d-tag { font-size: 14px; padding: 2px 9px; white-space: nowrap; }
 .d-badge { width: 104px; }
 .d-badge svg { width: 54px; height: 54px; }
 .d-party { flex-wrap: nowrap; overflow: hidden; padding: 4px 0 58px; flex: none; }
-.d-member { width: 76px; flex: none; }
-.d-member svg.cq-char { width: 54px; height: 68px; }
+.d-member { width: 86px; flex: none; }
+.d-member svg.cq-char { width: 66px; height: 82px; }
 @media (max-width: 1200px) {
   .display { height: auto; }
   .d-grid { grid-template-rows: auto; }
   .d-party { flex-wrap: wrap; }
 }
-.d-lb-list li svg.cq-char { width: 38px; height: 48px; }
+.d-lb-list li svg.cq-char { width: 46px; height: 58px; }
 .d-lb-list { gap: 2px; }
 .d-badge-wall { gap: 8px 10px; margin-top: 4px; }
 .d-badge { width: 96px; }
@@ -623,11 +633,11 @@ body.mode-display #global-banner, body.mode-setup #global-banner { display: none
 /* Idle cost: every animated character repaints 60 times a second (measured: ~50% of a CPU core with the
    window idle on screen). On the teacher's screens characters stay still and come alive on hover or in a
    hero's detail view; the classroom display keeps its animation for the class. */
-body:not(.mode-display) :is(.cq-pulse, .cq-bob, .cq-tw) { animation-play-state: paused; }
-body:not(.mode-display) :is(.hero-card:hover, .modal, .person:hover) :is(.cq-pulse, .cq-bob, .cq-tw) { animation-play-state: running; }
+body:not(.mode-display) :is(.cq-pulse, .cq-bob, .cq-tw, .cq-spin, .cq-ring, .cq-flicker, .cq-rise) { animation-play-state: paused; }
+body:not(.mode-display) :is(.hero-card:hover, .modal, .person:hover) :is(.cq-pulse, .cq-bob, .cq-tw, .cq-spin, .cq-ring, .cq-flicker, .cq-rise) { animation-play-state: running; }
 /* Classroom display: the spotlight hero and celebrations animate; the many small characters in the side
    panels and the class strip stay still (they cost most of the GPU time while projecting). */
-body.mode-display :is(.d-party, .d-list, .d-lb-list, .d-excel-row) :is(.cq-pulse, .cq-bob, .cq-tw) { animation-play-state: paused; }
+body.mode-display :is(.d-party, .d-list, .d-lb-list, .d-excel-row) :is(.cq-pulse, .cq-bob, .cq-tw, .cq-spin, .cq-ring, .cq-flicker, .cq-rise) { animation-play-state: paused; }
 
 /* Grading terms (three per year) */
 .term-tabs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
@@ -636,3 +646,12 @@ body.mode-display :is(.d-party, .d-list, .d-lb-list, .d-excel-row) :is(.cq-pulse
 .term-box { border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 8px; }
 .term-box.current { border-color: var(--royal); box-shadow: 0 0 0 3px var(--violet-soft); }
 @media (max-width: 760px) { .terms-grid { grid-template-columns: 1fr; } }
+
+/* Aura labels */
+.m-aura { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0 8px; padding: 4px 12px; border-radius: 999px;
+  background: color-mix(in srgb, var(--aura, #b07cff) 22%, #fff); border: 1.5px solid color-mix(in srgb, var(--aura, #b07cff) 60%, #fff); }
+.evo-step .evo-aura { font-style: normal; font-size: 11px; color: var(--muted); }
+.tag-aura { background: linear-gradient(90deg, #ffe7a8, #f3d4ff); color: #5a2e8c; }
+.spot-aura, .cele-aura { background: linear-gradient(90deg, rgba(255, 231, 168, .22), rgba(243, 212, 255, .22)); }
+/* While a celebration covers the projector, the panels behind it stay still. */
+body.mode-display:has(.cele) :is(.d-grid, .d-party) :is(.cq-pulse, .cq-bob, .cq-tw, .cq-spin, .cq-ring, .cq-flicker, .cq-rise) { animation-play-state: paused; }
