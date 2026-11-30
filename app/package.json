@@ -1,7 +1,7 @@
 {
   "name": "classroom-quest",
   "productName": "Classroom Quest",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Teacher-operated RPG-style classroom progress tracker",
   "main": "electron/main.js",
   "private": true,
@@ -16,7 +16,9 @@
     "dist": "electron-builder --win",
     "build:dir:mac": "electron-builder --mac --arm64 --dir -c.mac.identity=- -c.mac.hardenedRuntime=false",
     "dist:mac": "electron-builder --mac --arm64",
-    "dist:mac:adhoc": "electron-builder --mac --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false"
+    "dist:mac:adhoc": "electron-builder --mac --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false",
+    "release:check": "node build/check-release.js",
+    "release:win": "node build/check-release.js && npm run test:all && electron-builder --win --publish always"
   },
   "build": {
     "appId": "app.classroomquest.desktop",
@@ -26,6 +28,7 @@
       "electron/preload.js",
       "electron/data-manager.js",
       "electron/platform.js",
+      "electron/updater.js",
       "db/**",
       "src/**",
       "node_modules/@fontsource/**",
@@ -109,7 +112,15 @@
         "width": 560,
         "height": 380
       }
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "almitsolutions",
+        "repo": "classroom-quest-releases",
+        "releaseType": "release"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "45.1.0",
@@ -117,6 +128,7 @@
   },
   "dependencies": {
     "@fontsource/fredoka": "5.3.0",
-    "@fontsource/nunito": "5.3.0"
+    "@fontsource/nunito": "5.3.0",
+    "electron-updater": "6.8.11"
   }
 }

@@ -70,6 +70,19 @@
     return mode === 'short' ? s.displayName : s.name;
   }
   function charOf(s, size, extra) { return A.character(s, summary(s.id).appearanceLevel, Object.assign({ size }, extra || {})); }
+  // ---- pets (engine.js PET; one pet per pupil per year) ----
+  function petOf(sid) {
+    const p = (state.pets || {})[sid] || { species: 'dragon', name: 'Pet' };
+    const info = E.petInfo(state, sid, (state.petPeak || {})[sid]);
+    return Object.assign({}, p, { stage: info.stage, accessories: info.accessories, charm: summary(sid).appearanceLevel >= 8, info });
+  }
+  const PET_STAGE_NAMES = E.PET.STAGES.map((x) => x.name);
+
+  /** "Aura upgraded" when a level-up crosses into a new aura tier (art.js auraTier). */
+  function auraUp(from, to) {
+    const a = A.auraTier(to);
+    return from != null && A.auraTier(from).tier < a.tier ? a.name : null;
+  }
   function goldTag(n) { return `<span class="gold-amt">${A.coin(16)}${fmt(n)}</span>`; }
   function xpTag(n) { return `<span class="xp-amt">${A.xpGem(16)}${fmt(n)} XP</span>`; }
   function subjectChip(subj) { return `<span class="chip subj-${esc(subj.toLowerCase())}">${esc(subj)}</span>`; }
@@ -91,8 +104,24 @@
   function recentXp(sid, since) {
     return state.ledger.reduce((n, e) => (e.sid === sid && !isCarry(e) && Date.parse(e.at) >= since ? n + e.xp : n), 0);
   }
-  // The class quest counts this class's pupils only (the ledger covers the whole year).
-  function termXp() { const on = new Set(state.students.map((s) => s.id)); return state.ledger.reduce((n, e) => (isCarry(e) || !on.has(e.sid) ? n : n + e.xp), 0); }
+  // ---- grading terms (three per year, DepEd three-term calendar) ----
+  const terms = () => state.terms || [];
+  const termName = (n) => { const t = terms()[n - 1]; return t ? t.name : 'Term ' + n; };
+  const termRange = (t) => `${fmtDate(t.startsOn + 'T12:00:00')} – ${fmtDate(t.endsOn + 'T12:00:00')}`;
+  /** The term picked on the dashboard (?term=1..3 or all), else the current one. */
+  function pickedTerm(route) {
+    const v = route && route.query.get('term');
+    if (v === 'all') return 'all';
+    const n = Number(v);
+    return n >= 1 && n <= terms().length ? n : state.currentTerm || 1;
+  }
+  const inTerm = (term, n) => n === 'all' || term === n;
+  // The class quest counts this class's pupils only (the ledger covers the whole year), per term.
+  function termXp(n) {
+    const on = new Set(state.students.map((s) => s.id));
+    return state.ledger.reduce((sum, e) => (isCarry(e) || !on.has(e.sid) || !inTerm(e.term, n) ? sum : sum + e.xp), 0);
+  }
+  function termChip(n) { return n ? `<span class="term-chip" title="${esc(termRange(terms()[n - 1] || { startsOn: '', endsOn: '' }))}">${esc(termName(n))}</span>` : ''; }
   function scoredHistory(sid) {
     return state.assessments.filter((a) => a.finalized && a.kind === 'score').sort(E.byDate).map((a) => {
       const r = (state.results[a.id] || {})[sid];
@@ -136,16 +165,20 @@
   // 1. Teacher Dashboard
   // =============================================================================
   const dashboard = {
-    html() {
+    html(route) {
+      const tsel = pickedTerm(route);
+      const questTerm = tsel === 'all' ? state.currentTerm || 1 : tsel;
+      const selLabel = tsel === 'all' ? 'this year' : 'in ' + termName(tsel);
       const ci = state.classInfo;
       const sums = state.students.map((s) => summary(s.id));
       const avgLevel = sums.length ? sums.reduce((n, x) => n + x.level, 0) / sums.length : 0; // empty class: 0, not NaN
       const since = periodStart();
       const badgeCount = Object.values(state.achievements).reduce((n, o) => n + Object.keys(o).length, 0);
-      const txp = termXp();
-      const questPct = Math.min(100, Math.round((txp / ci.quest.goal) * 100));
+      const qxp = termXp(questTerm);
+      const txp = termXp(tsel);
+      const questPct = Math.min(100, Math.round((qxp / ci.quest.goal) * 100));
       const pending = state.assessments.filter((a) => !a.finalized);
-      const recent = state.assessments.filter((a) => a.finalized).sort(E.byDate).reverse().slice(0, 5);
+      const recent = state.assessments.filter((a) => a.finalized && inTerm(a.term, tsel)).sort(E.byDate).reverse().slice(0, 5);
 
       const excellence = state.students.map((s) => ({ s, avg: avgRecent(s.id) })).filter((x) => x.avg != null)
         .sort((a, b) => b.avg - a.avg).slice(0, 3);
@@ -160,24 +193,30 @@
       }
 
       return `
-      ${pageHead(`Good morning, ${esc(ci.teacher)}`, `${esc(ci.name)} · ${esc(ci.term)} · ${state.students.length} pupils`,
+      ${pageHead(`Good morning, ${esc(ci.teacher)}`, `${esc(ci.name)} · ${esc(ci.term)} · ${esc(termName(state.currentTerm || 1))} · ${state.students.length} pupils`,
         `<a class="btn btn-ghost" href="#/display">${icon('screen')} Classroom display</a><a class="btn btn-primary" href="#/scores">${icon('quill')} Enter scores</a>`)}
       ${backupDue() ? `<div class="notice warn">${icon('shield')}<div><strong>Back up your class.</strong> Last backup to a file: ${lastBackupText()}. <a class="link" href="#/data">Go to Data &amp; Backup →</a></div></div>` : ''}
 
+      <nav class="term-tabs" aria-label="Grading term">
+        ${terms().map((t) => `<a class="chip-btn ${tsel === t.n ? 'on' : ''}" href="#/dashboard?term=${t.n}" title="${esc(termRange(t))}">${esc(t.name)}${t.n === state.currentTerm ? ' <span>now</span>' : ''}</a>`).join('')}
+        <a class="chip-btn ${tsel === 'all' ? 'on' : ''}" href="#/dashboard?term=all">Whole year</a>
+        ${terms().length && tsel !== 'all' ? `<span class="muted small">${esc(termRange(terms()[tsel - 1]))}</span>` : ''}
+      </nav>
+
       <section class="hero-banner">
         <div class="hero-text">
-          <span class="eyebrow">Class Quest</span>
+          <span class="eyebrow">Class Quest · ${esc(termName(questTerm))}</span>
           <h2>${esc(ci.quest.name)}</h2>
-          <p>Every pupil's XP this academic year powers the class goal. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
-          <div class="quest-bar ${questPct < 45 ? 'low' : ''}" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(txp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
+          <p>Every pupil's XP in ${esc(termName(questTerm))} powers the class goal. It starts fresh each term. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
+          <div class="quest-bar ${questPct < 45 ? 'low' : ''}" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(qxp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
         </div>
-        <div class="hero-party">${state.students.slice().sort((a, b) => summary(b.id).level - summary(a.id).level).slice(0, 5).map((s, i) => `<div class="party-${i}">${charOf(s, 96)}</div>`).join('')}</div>
+        <div class="hero-party">${state.students.slice().sort((a, b) => summary(b.id).level - summary(a.id).level).slice(0, 5).map((s, i) => `<div class="party-${i}">${charOf(s, 120)}</div>`).join('')}</div>
       </section>
 
       <section class="stat-row">
         ${statCard('users', 'Pupils', state.students.length, 'in ' + esc(ci.name))}
         ${statCard('shield', 'Average level', avgLevel.toFixed(1), sums.filter((x) => x.level >= 5).length + ' pupils at Level 5+')}
-        ${statCard('gem', 'XP earned this year', fmt(txp), fmt(state.students.reduce((n, s) => n + recentXp(s.id, since), 0)) + ' in the last 14 days')}
+        ${statCard('gem', 'XP earned ' + selLabel, fmt(txp), fmt(state.students.reduce((n, s) => n + recentXp(s.id, since), 0)) + ' in the last 14 days')}
         ${statCard('badge', 'Badges earned', badgeCount, 'across ' + E.ACHIEVEMENTS.length + ' achievement types')}
       </section>
 
@@ -197,18 +236,18 @@
       </div>
 
       <section class="card">
-        <div class="card-head"><h3>${icon('scroll')} Recent assessments</h3><span class="muted small">Class averages are teacher-only and never shown on the display.</span></div>
+        <div class="card-head"><h3>${icon('scroll')} Recent assessments ${tsel === 'all' ? '' : '· ' + esc(termName(tsel))}</h3><span class="muted small">Class averages are teacher-only and never shown on the display.</span></div>
         <table class="table"><thead><tr><th>Assessment</th><th>Subject</th><th>Date</th><th>Entered</th><th>Class avg</th><th></th></tr></thead><tbody>
         ${recent.map((a) => {
           const res = state.results[a.id] || {};
           const done = Object.values(res).filter((r) => (a.kind === 'activity' ? r.status === 'done' : E.SCORED.has(r.status))).length;
           const pcts = Object.values(res).filter((r) => E.SCORED.has(r.status) && r.score != null).map((r) => E.pct(r.score, a.max));
           const avg = pcts.length ? pcts.reduce((x, y) => x + y, 0) / pcts.length : null;
-          return `<tr><td><strong>${esc(a.title)}</strong></td><td>${subjectChip(a.subject)}</td><td>${fmtDate(a.date + 'T12:00:00')}</td>
+          return `<tr><td><strong>${esc(a.title)}</strong></td><td>${subjectChip(a.subject)}</td><td>${fmtDate(a.date + 'T12:00:00')} ${termChip(a.term)}</td>
             <td>${done}/${state.students.length}</td>
             <td>${a.kind === 'activity' ? '<span class="muted">completion</span>' : avg == null ? '—' : `<div class="mini-bar"><div style="width:${Math.round(avg * 100)}%"></div></div> ${E.fmtPct(avg)}`}</td>
             <td><a class="link" href="#/scores?a=${a.id}">Edit</a></td></tr>`;
-        }).join('')}
+        }).join('') || `<tr><td colspan="6" class="muted">No saved assessments ${esc(selLabel)} yet.</td></tr>`}
         </tbody></table>
       </section>
 
@@ -340,7 +379,7 @@
       this.aId = a.id;
       const draft = getDraft(a);
       const statuses = a.kind === 'activity' ? E.ACTIVITY_STATUSES : E.SCORE_STATUSES;
-      const opts = (list) => list.map((x) => `<option value="${x.id}" ${x.id === a.id ? 'selected' : ''}>${esc(x.title)}${x.finalized ? '' : ' — new'}</option>`).join('');
+      const opts = (list) => list.map((x) => `<option value="${x.id}" ${x.id === a.id ? 'selected' : ''}>${esc(x.title)} · ${esc(termName(x.term))}${x.finalized ? '' : ' — new'}</option>`).join('');
       const saved = state.assessments.filter((x) => x.finalized).sort(E.byDate).reverse();
       const showNew = route.query.get('new') === '1';
 
@@ -350,6 +389,7 @@
         <div class="field grow"><label for="as-select">Assessment</label>
           <select id="as-select"><optgroup label="Waiting for scores">${opts(pendingFirst)}</optgroup><optgroup label="Saved — open to correct">${opts(saved)}</optgroup></select></div>
         <div class="field"><label>Subject</label><div class="static">${subjectChip(a.subject)} ${esc(a.category)}</div></div>
+        <div class="field"><label>Term</label><div class="static">${termChip(a.term)}</div></div>
         <div class="field"><label>Date</label><div class="static">${fmtDate(a.date + 'T12:00:00')}</div></div>
         ${a.kind === 'activity' ? `<div class="field"><label>Type</label><div class="static">Completion · +${E.RULES.activityXp} XP each</div></div>`
           : `<div class="field"><label for="max-in">Max score</label><input id="max-in" type="number" min="1" step="1" value="${draft.max}" ${a.finalized ? 'disabled title="Locked after saving to keep past rewards comparable"' : ''}><div class="err" id="max-err"></div></div>`}
@@ -665,7 +705,8 @@
           <div class="field"><label for="qn-max">Max</label><input id="qn-max" type="number" min="1" value="20"></div>
           <div class="field actions"><button class="btn btn-primary btn-sm" type="submit">Create</button></div>
         </div>
-        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.</p>
+        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.
+        New assessments are dated today (${esc(termName(state.currentTerm || 1))}); to file one under another term, change its date in the assessment details before saving.</p>
       </form>`;
   }
   function subjectOptions() {
@@ -735,9 +776,16 @@
             const s = student(l.sid);
             const un = batch.unlocks.filter((u) => u.sid === l.sid);
             return `<div class="levelup-card">
-              <div class="lu-art"><div class="lu-before">${A.character(s, l.from, { size: 70 })}<span>Lv ${l.from}</span></div><span class="lu-arrow">➜</span><div class="lu-after">${A.character(s, l.to, { size: 92 })}<span>Lv ${l.to}</span></div></div>
-              <div><strong>${esc(s.name)}</strong><div class="muted small">${esc(l.title)}</div>${un.map((u) => `<span class="tag ${u.item.major ? 'tag-violet' : 'tag-gold'}">✦ ${esc(u.item.name)}</span>`).join(' ')}</div></div>`;
+              <div class="lu-art"><div class="lu-before">${A.character(s, l.from, { size: 84 })}<span>Lv ${l.from}</span></div><span class="lu-arrow">➜</span><div class="lu-after">${A.character(s, l.to, { size: 120 })}<span>Lv ${l.to}</span></div></div>
+              <div><strong>${esc(s.name)}</strong><div class="muted small">${esc(l.title)}</div>${un.map((u) => `<span class="tag ${u.item.major ? 'tag-violet' : 'tag-gold'}">✦ ${esc(u.item.name)}</span>`).join(' ')}
+              ${auraUp(l.from, l.to) ? `<span class="tag tag-aura">✨ Aura upgraded: ${esc(auraUp(l.from, l.to))}</span>` : ''}</div></div>`;
           }).join('')}</div>` : '<p class="muted">No level changes in this save.</p>'}
+          ${(batch.petUps || []).length ? `<h4>🐾 Pets that grew</h4><div class="levelups">${batch.petUps.map((x) => {
+            const ps = student(x.sid); if (!ps) return '';
+            const pt = petOf(x.sid);
+            return `<div class="levelup-card"><div class="lu-art"><div class="lu-before">${A.pet(Object.assign({}, pt, { stage: x.from }), { size: 64 })}<span>${esc(PET_STAGE_NAMES[x.from])}</span></div><span class="lu-arrow">➜</span><div class="lu-after">${A.pet(Object.assign({}, pt, { stage: x.to }), { size: 92 })}<span>${esc(PET_STAGE_NAMES[x.to])}</span></div></div>
+              <div><strong>${esc(ps.name)}</strong><div class="muted small">${esc(pt.name)} grew into a ${esc(x.name)}</div></div></div>`;
+          }).join('')}</div>` : ''}
           ${batch.levelDowns.length ? `<p class="muted small">Lowered by correction: ${batch.levelDowns.map((l) => `${esc(student(l.sid).name)} (Lv ${l.from}→${l.to})`).join(', ')}. Earned appearances are kept.</p>` : ''}
         </section>
         <section class="card">
@@ -845,6 +893,16 @@
         <span class="sx-bar"><span style="width:${Math.max(2, Math.round((Math.max(0, r.xp) / top) * 100))}%"></span></span><span class="sx-xp">${fmt(r.xp)} XP</span></li>`).join('')}</ul>`;
   }
 
+  /** XP per term for one pupil (teacher view): the level is still one per year. */
+  function termBreakdown(sid) {
+    if (!terms().length) return '';
+    const rows = terms().map((t) => ({ t, xp: state.ledger.reduce((n, e) => (e.sid === sid && !isCarry(e) && e.term === t.n ? n + e.xp : n), 0) }));
+    const top = Math.max(1, ...rows.map((r) => r.xp));
+    return `<h3>XP by term <span class="tag-private">Teacher view</span></h3>
+      <ul class="term-xp">${rows.map((r) => `<li data-term="${r.t.n}"><span class="sx-name">${esc(r.t.name)}${r.t.n === state.currentTerm ? ' · now' : ''}</span>
+        <span class="sx-bar"><span style="width:${Math.max(2, Math.round((Math.max(0, r.xp) / top) * 100))}%"></span></span><span class="sx-xp">${fmt(r.xp)} XP</span></li>`).join('')}</ul>`;
+  }
+
   // =============================================================================
   // 4. Character Progression
   // =============================================================================
@@ -883,7 +941,7 @@
           const ids = E.ACHIEVEMENTS.filter((x) => owned[x.id]).map((x) => x.id);
           return `<a class="hero-card stage-${sm.stage}" href="#/heroes/${s.id}">
             <div class="hc-top">${A.levelShield(sm.level, 34)}<span class="hc-gold">${A.coin(16)} ${fmt(sm.gold)}</span></div>
-            <div class="hc-art">${charOf(s, 118)}</div>
+            <div class="hc-art">${charOf(s, 150)}${(() => { const pt = petOf(s.id); return `<span class="hc-pet" title="${esc(pt.name)} · ${esc(pt.info.stageName)}">${A.pet(pt, { size: 58 })}</span>`; })()}</div>
             <div class="hc-name">${esc(s.name)}</div>
             <div class="hc-title">${esc(sm.title)} · ${A.ARCH[s.archetype].name}</div>
             ${xpBar(sm, { compact: true })}
@@ -895,6 +953,48 @@
       ${detail ? this.detail(detail) : ''}`;
     },
 
+    /** The pupil's pet: growth, how it grows, the gold shop and purchases (teacher operates it). */
+    petPanel(s, sm) {
+      const pt = petOf(s.id);
+      const pi = pt.info;
+      const R = E.PET.SNACKS;
+      const locked = yearLocked();
+      const bought = E.petPurchases(state, s.id);
+      const rows = [
+        ['Score 95% or more', R.top, pi.counts.top], ['Score 85–94%', R.great, pi.counts.great], ['Score 75–84% (passing)', R.pass, pi.counts.pass],
+        ['Improved on a comparable quiz', R.improve, pi.counts.improve], ['Make-up completed', R.makeup, pi.counts.makeup], ['Activity completed', R.activity, pi.counts.activity],
+        ['Star Snack treats', E.shopItem('treat').growth, pi.counts.treat],
+      ];
+      return `<section class="pet-panel" id="pet-panel">
+        <div class="pet-head">
+          <div class="pet-art">${A.pet(pt, { size: 132 })}</div>
+          <div class="pet-info">
+            <h3>🐾 ${esc(pt.name)} <span class="muted small">${esc(E.PET.SPECIES.find((x) => x.id === pt.species).name)} · ${esc(pi.stageName)}</span></h3>
+            <div class="pet-stages">${PET_STAGE_NAMES.map((n, i) => `<span class="${i <= pi.stage ? 'on' : ''} ${i === pi.stage ? 'here' : ''}">${esc(n)}</span>`).join('<i>›</i>')}</div>
+            <div class="xpbar pet-bar" role="progressbar" aria-valuenow="${pi.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Pet growth"><div class="xpbar-fill" style="width:${pi.pct}%"></div>
+              <span class="xpbar-label">${pi.next ? `${fmt(pi.growth)} snacks · ${fmt(pi.next.toGo)} more to ${esc(pi.next.name)}` : `${fmt(pi.growth)} snacks · fully grown!`}</span></div>
+            <form class="row pet-form" id="pet-form">
+              <label class="field"><span class="muted small">Pet</span><select name="species" ${locked ? 'disabled' : ''}>${E.PET.SPECIES.map((x) => `<option value="${x.id}" ${x.id === pt.species ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+              <label class="field grow"><span class="muted small">Name</span><input name="name" maxlength="30" value="${esc(pt.name)}" ${locked ? 'disabled' : ''}></label>
+              <button class="btn btn-ghost btn-sm" type="submit" ${locked ? 'disabled' : ''}>Save</button>
+            </form>
+          </div>
+        </div>
+        <details class="pet-rules"><summary>How ${esc(pt.name)} grows <span class="tag-private">Teacher view</span></summary>
+          <table class="table compact"><tbody>${rows.map(([what, n, c]) => `<tr><td>${what}</td><td class="r">+${n} each</td><td class="r muted">${fmt(c)}×</td></tr>`).join('')}</tbody></table>
+          <p class="muted small">Snacks come from saved results, so a corrected score corrects them. A stage, once reached, is kept.</p></details>
+        <h4 class="pet-shop-h">${A.coin(16)} Pet shop <span class="muted small">${fmt(sm.gold)} gold to spend</span></h4>
+        <div class="pet-shop">${E.PET.SHOP.map((it) => {
+          const owned = it.kind === 'accessory' && pi.accessories.includes(it.id);
+          const can = !locked && !owned && sm.gold >= it.price;
+          return `<button type="button" class="shop-item ${owned ? 'owned' : ''}" data-buy="${it.id}" ${can ? '' : 'disabled'} title="${esc(it.desc || it.name)}">
+            <span class="shop-art">${A.pet({ species: pt.species, stage: Math.max(2, pi.stage), accessories: it.kind === 'accessory' ? [it.id] : [] }, { size: 44 })}</span>
+            <strong>${esc(it.name)}</strong><span>${owned ? 'Owned' : `${A.coin(13)} ${it.price}`}</span></button>`;
+        }).join('')}</div>
+        ${bought.length ? `<p class="muted small pet-bought">Bought: ${bought.slice(-6).reverse().map((b) => `${esc(E.shopItem(b.itemId).name)} <button type="button" class="link-btn" data-refund="${esc(b.id)}" ${locked ? 'disabled' : ''}>undo</button>`).join(' · ')}</p>` : ''}
+      </section>`;
+    },
+
     detail(s) {
       const sm = summary(s.id);
       const owned = state.achievements[s.id] || {};
@@ -904,20 +1004,23 @@
         <a class="modal-close" href="#/heroes" aria-label="Close">✕</a>
         <div class="m-grid">
           <div class="m-hero stage-${sm.stage}">
-            ${charOf(s, 210, { title: s.name })}
+            ${charOf(s, 260, { title: s.name })}
             <h2 id="m-title">${esc(s.name)}</h2>
             <div class="m-title">${A.levelShield(sm.level, 30)} <span>Level ${sm.level} · ${esc(sm.title)}</span></div>
+            ${(() => { const au = A.auraTier(sm.appearanceLevel); return `<div class="m-aura" style="--aura:${A.ARCH[s.archetype].aura}">✨ <strong>${esc(au.name)}</strong>${au.next ? ` <span class="muted small">· next: ${esc(au.next.name)} at Level ${au.next.level}</span>` : ' <span class="muted small">· the brightest aura!</span>'}</div>`; })()}
             ${xpBar(sm, { big: true })}
             <div class="m-stats"><span>${xpTag(sm.xp)}</span><span>${goldTag(sm.gold)} gold</span></div>
             <label class="field"><span class="muted small">Character (teacher-assigned)</span>
               <select id="arch-select">${Object.entries(A.ARCH).map(([k, v]) => `<option value="${k}" ${k === s.archetype ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
           </div>
           <div class="m-body">
+            ${this.petPanel(s, sm)}
             ${subjectBreakdown(s.id, sm.xp)}
+            ${termBreakdown(s.id)}
             <h3>Evolution</h3>
             <div class="evo-track">${STAGE_LEVELS.map((lv, i) => {
               const unlocked = sm.appearanceLevel >= lv;
-              return `<div class="evo-step ${unlocked ? 'on' : ''} ${sm.stage === i ? 'current' : ''}">${A.character(s, lv, { size: 66, locked: !unlocked })}<span>Lv ${lv}</span><strong>${esc(E.STAGES[i].name)}</strong>${unlocked ? '' : '<em>🔒 locked</em>'}</div>`;
+              return `<div class="evo-step ${unlocked ? 'on' : ''} ${sm.stage === i ? 'current' : ''}">${A.character(s, lv, { size: 80, locked: !unlocked })}<span>Lv ${lv}</span><strong>${esc(E.STAGES[i].name)}</strong><em class="evo-aura">${esc(A.auraTier(lv).name)}</em>${unlocked ? '' : '<em>🔒 locked</em>'}</div>`;
             }).join('')}</div>
             <h3>Level road &amp; cosmetic unlocks</h3>
             <ol class="road">${E.LEVELS.map((l) => {
@@ -942,6 +1045,23 @@
         const onKey = (ev) => { if (ev.key === 'Escape') location.hash = '#/heroes'; };
         document.addEventListener('keydown', onKey);
         cleanups.push(() => document.removeEventListener('keydown', onKey));
+        const afterPet = (r, msg) => reloadFromHost().then(() => { render({ keepScroll: true }); toast(msg); });
+        const pf = $('#pet-form');
+        if (pf) pf.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          call('savePet', { requestId: newRequestId(), yearId: state.context.yearId, pupilId: route.arg, species: pf.elements.species.value, name: pf.elements.name.value.trim() })
+            .then((r) => afterPet(r, 'Pet saved')).catch(() => {});
+        });
+        $$('[data-buy]').forEach((b) => b.addEventListener('click', () => {
+          b.disabled = true;
+          call('buyPetItem', { requestId: newRequestId(), yearId: state.context.yearId, pupilId: route.arg, itemId: b.dataset.buy })
+            .then((r) => afterPet(r, r.petUps && r.petUps.length ? `🎉 The pet grew into a ${r.petUps[0].name}!` : 'Bought!'))
+            .catch(() => { b.disabled = false; });
+        }));
+        $$('[data-refund]').forEach((b) => b.addEventListener('click', () => {
+          b.disabled = true;
+          call('refundPetItem', { requestId: newRequestId(), ledgerId: b.dataset.refund }).then((r) => afterPet(r, 'Purchase undone; gold returned')).catch(() => { b.disabled = false; });
+        }));
         $('#arch-select').addEventListener('change', (ev) => {
           student(route.arg).archetype = ev.target.value;
           call('savePupil', { requestId: newRequestId(), pupil: { id: route.arg, archetype: ev.target.value } })
@@ -979,9 +1099,9 @@
         <div class="d-stars" aria-hidden="true"></div>
         <header class="d-head">
           <div class="d-crest">${A.star(20, 20, 18, '#f5c542').replace('<polygon', '<svg viewBox="0 0 40 40" width="46" height="46"><polygon') + '</svg>'}</div>
-          <div><h1>${esc(dd.className)}</h1><p>Our adventure in ${esc(dd.yearName)}</p></div>
+          <div><h1>${esc(dd.className)}</h1><p>Our adventure in ${esc(dd.termName ? dd.termName + ' · ' : '')}${esc(dd.yearName)}</p></div>
           <div class="d-quest">
-            <div class="d-quest-top"><span>Class Quest · <strong>${esc(dd.quest.name)}</strong></span><span>${questPct}%</span></div>
+            <div class="d-quest-top"><span>${esc(dd.termName || 'Class')} Quest · <strong>${esc(dd.quest.name)}</strong></span><span>${questPct}%</span></div>
             <div class="d-quest-bar"><div style="width:${questPct}%"></div></div>
             <div class="d-quest-foot">Together: ${fmt(dd.questXp)} / ${fmt(dd.quest.goal)} XP · Reward: ${esc(dd.quest.reward)}</div>
           </div>
@@ -993,10 +1113,11 @@
             ${celebrations.length ? `<div class="spot-stage">${celebrations.map((c, i) => {
               const s = pupil(c.sid);
               return `<div class="spot-slide ${i === 0 ? 'on' : ''}">
-                <div class="spot-art">${A.character(s, c.to, { size: 250 })}</div>
+                <div class="spot-art">${A.character(s, c.to, { size: 290 })}${s.pet ? `<span class="spot-pet">${A.pet(s.pet, { size: 110 })}</span>` : ''}</div>
                 <div class="spot-text"><div class="spot-name">${esc(nm(s)) || 'A hero'}</div>
                 <div class="spot-level">${A.levelShield(c.to, 54)} Level ${c.to}</div><div class="spot-title">${esc(c.title)}</div>
-                ${c.unlock ? `<div class="spot-unlock">✦ New look: ${esc(c.unlock)}</div>` : ''}</div></div>`;
+                ${c.unlock ? `<div class="spot-unlock">✦ New look: ${esc(c.unlock)}</div>` : ''}
+                ${auraUp(c.from, c.to) ? `<div class="spot-unlock spot-aura">✨ Aura upgraded: ${esc(auraUp(c.from, c.to))}</div>` : ''}</div></div>`;
             }).join('')}</div><div class="spot-dots">${celebrations.map((_, i) => `<span class="${i === 0 ? 'on' : ''}"></span>`).join('')}</div>`
               : '<p class="d-empty">Level-ups will appear here.</p>'}
           </section>
@@ -1004,7 +1125,7 @@
           <section class="d-panel d-rise">
             <h2>${icon('up')} Rising Stars</h2>
             <p class="d-sub">Personal growth this fortnight</p>
-            <ul class="d-list">${rising.map((x) => { const s = pupil(x.sid); return `<li>${art(s, 54)}<span class="d-nm">${esc(nm(s)) || '&nbsp;'}</span>${x.moments.map((m) => `<span class="d-tag ${m.startsWith('P') ? 'gold' : 'green'}">${m.startsWith('P') ? '★' : '↑'} ${esc(m)}</span>`).join('')}</li>`; }).join('') || '<li class="d-empty">Keep going — growth shows up here!</li>'}</ul>
+            <ul class="d-list">${rising.map((x) => { const s = pupil(x.sid); return `<li>${art(s, 64)}<span class="d-nm">${esc(nm(s)) || '&nbsp;'}</span>${x.moments.map((m) => `<span class="d-tag ${m.startsWith('P') ? 'gold' : 'green'}">${m.startsWith('P') ? '★' : '↑'} ${esc(m)}</span>`).join('')}</li>`; }).join('') || '<li class="d-empty">Keep going — growth shows up here!</li>'}</ul>
           </section>
 
           <section class="d-panel d-badges">
@@ -1015,18 +1136,18 @@
           <section class="d-panel d-excel">
             <h2>${icon('star')} Hall of Excellence</h2>
             <p class="d-sub">Outstanding work on recent quests</p>
-            <div class="d-excel-row">${excellence.map((s) => `<div class="d-ex">${art(s, 64)}<span>${esc(nm(s))}</span></div>`).join('')}</div>
+            <div class="d-excel-row">${excellence.map((s) => `<div class="d-ex">${art(s, 84)}<span>${esc(nm(s))}</span></div>`).join('')}</div>
           </section>
 
           ${opt.leaderboard ? `<section class="d-panel d-lb">
             <h2>${icon('crown')} Quest Leaders</h2>
             <p class="d-sub">XP earned in the last 14 days — everyone's XP counts toward the Class Quest</p>
-            <ol class="d-lb-list">${leaders.map((x, i) => { const s = pupil(x.sid); return `<li><span class="d-rank r${i + 1}">${i + 1}</span>${art(s, 46)}<span class="d-nm">${esc(nm(s)) || 'Hero'}</span><span class="d-lb-bar"><span style="width:${Math.round((x.xp / topXp) * 100)}%"></span></span><span class="d-lb-xp">${fmt(x.xp)} XP</span></li>`; }).join('')}</ol>
+            <ol class="d-lb-list">${leaders.map((x, i) => { const s = pupil(x.sid); return `<li><span class="d-rank r${i + 1}">${i + 1}</span>${art(s, 56)}<span class="d-nm">${esc(nm(s)) || 'Hero'}</span><span class="d-lb-bar"><span style="width:${Math.round((x.xp / topXp) * 100)}%"></span></span><span class="d-lb-xp">${fmt(x.xp)} XP</span></li>`; }).join('')}</ol>
           </section>` : ''}
         </main>
 
         <footer class="d-party" aria-label="Our guild">
-          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 64)}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
+          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 72)}${s.pet ? `<span class="d-mpet">${A.pet(s.pet, { size: 34 })}</span>` : ''}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
         </footer>
 
         <div class="d-controls" role="toolbar" aria-label="Teacher display controls">
@@ -1070,7 +1191,7 @@
       }
 
       const last = dd.lastBatch;
-      if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length)) {
+      if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length || (last.petUps || []).length)) {
         dd.celebratedLast = true;
         call('saveDisplaySettings', { celebratedReportId: last.id }).catch(() => {});
         setTimeout(() => this.celebrate(false), 400);
@@ -1089,10 +1210,18 @@
       const cards = last.levelUps.filter((l) => pupil(l.sid)).map((l) => {
         const s = pupil(l.sid);
         const u = last.unlocks.filter((x) => x.sid === l.sid).pop();
-        return `<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.character(s, l.to, { size: 240 })}
+        return `<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.character(s, l.to, { size: 300 })}
           <div class="cele-kicker">Level up!</div><div class="cele-name">${esc(nm(s)) || 'A hero'}</div>
-          <div class="cele-sub">reached Level ${l.to} · ${esc(l.title)}</div>${u ? `<div class="cele-unlock">✦ New look: ${esc(u.item.name)}</div>` : ''}</div>`;
+          <div class="cele-sub">reached Level ${l.to} · ${esc(l.title)}</div>${u ? `<div class="cele-unlock">✦ New look: ${esc(u.item.name)}</div>` : ''}
+          ${auraUp(l.from, l.to) ? `<div class="cele-unlock cele-aura">✨ Aura upgraded: ${esc(auraUp(l.from, l.to))}</div>` : ''}</div>`;
       });
+      for (const x of (last.petUps || [])) {
+        const s = pupil(x.sid);
+        if (!s || !s.pet) continue;
+        cards.push(`<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.pet(Object.assign({}, s.pet, { stage: x.to }), { size: 260 })}
+          <div class="cele-kicker">Pet evolved!</div><div class="cele-name">${esc(s.pet.name)}</div>
+          <div class="cele-sub">${esc(nm(s)) ? esc(nm(s)) + "'s pet" : 'A pet'} grew into a ${esc(x.name)}</div></div>`);
+      }
       const shownBadges = last.achievements.filter((x) => x.id !== 'century' && x.id !== 'first_steps' && ACH[x.id]);
       if (shownBadges.length) {
         const ids = Array.from(new Set(shownBadges.map((x) => x.id)));
@@ -1167,17 +1296,44 @@
   function backupDue() { return backupWarnings().length > 0; }
   function lastBackupText() { return backupInfo && backupInfo.external ? ago(backupInfo.external.at) : 'never'; }
   /** Red banner on every screen after two failed automatic backups in a row (§9). */
+  // ---- Automatic updates: "ready to install", "postponed", and the first start after an update ----
+  let updateInfo = null; // { state, version, justUpdated }
+  async function refreshUpdateInfo() {
+    if (!host || !host.updateStatus || IS_DISPLAY_WINDOW) return;
+    try { updateInfo = await host.updateStatus(); } catch (e) { updateInfo = null; }
+    paintGlobalBanner();
+  }
+  function updateBanner() {
+    if (!updateInfo || IS_DISPLAY_WINDOW || !startup || startup.state !== 'ready') return '';
+    const j = updateInfo.justUpdated, st = updateInfo.state || {};
+    if (j) {
+      return j.ok
+        ? `<div class="notice good banner">${icon('spark')}<div><strong>Classroom Quest is updated to ${esc(j.to)}.</strong> Your classes were checked after the update: everything is in place. <button type="button" class="link-btn" id="upd-dismiss">OK</button></div></div>`
+        : `<div class="notice bad banner">${icon('shield')}<div><strong>Updated to ${esc(j.to)}, but the data check found problems:</strong> ${j.issues.map(esc).join('; ')}.
+          A backup from just before the update is in Data &amp; Backup. <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></div></div>`;
+    }
+    if (st.status === 'ready') return `<div class="notice banner">${icon('spark')}<div><strong>An update (${esc(st.version)}) is ready.</strong> It installs when you close Classroom Quest, after a safety backup of your classes.
+      <button type="button" class="btn btn-sm btn-primary" id="upd-now">Restart now</button></div></div>`;
+    if (st.status === 'postponed') return `<div class="notice warn banner">${icon('shield')}<div><strong>Update postponed.</strong> ${esc(st.error)}</div></div>`;
+    return '';
+  }
   function paintGlobalBanner() {
     const el = $('#global-banner');
     if (!el) return;
     const f = backupInfo && backupInfo.automatic ? backupInfo.automatic.failures : 0;
-    const show = f >= 2 && !IS_DISPLAY_WINDOW && startup && startup.state === 'ready';
-    el.hidden = !show;
-    el.innerHTML = show ? `<div class="notice bad banner">${icon('shield')}<div><strong>Automatic backups are failing</strong> (${f} times in a row: ${esc(backupInfo.automatic.lastError || 'unknown error')}).
+    const showBackup = f >= 2 && !IS_DISPLAY_WINDOW && startup && startup.state === 'ready';
+    const upd = updateBanner();
+    el.hidden = !showBackup && !upd;
+    const show = showBackup;
+    el.innerHTML = upd + (show ? `<div class="notice bad banner">${icon('shield')}<div><strong>Automatic backups are failing</strong> (${f} times in a row: ${esc(backupInfo.automatic.lastError || 'unknown error')}).
       Save a backup to a USB drive or another location now. <span class="row-actions left"><button type="button" class="btn btn-sm btn-primary" id="banner-backup">Back up now</button>
-      <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></span></div></div>` : '';
+      <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></span></div></div>` : '');
     const b = $('#banner-backup');
     if (b) b.addEventListener('click', exportBackup);
+    const now = $('#upd-now');
+    if (now) now.addEventListener('click', async () => { now.disabled = true; now.textContent = 'Backing up and restarting…'; if (!(await host.installUpdate())) { now.disabled = false; await refreshUpdateInfo(); } });
+    const dis = $('#upd-dismiss');
+    if (dis) dis.addEventListener('click', async () => { await host.dismissUpdateNote(); await refreshUpdateInfo(); });
   }
   function paintBackupStatus() {
     paintGlobalBanner();
@@ -1453,6 +1609,24 @@
   }
 
   // =============================================================================
+  /** The three grading terms of a year (DepEd three-term calendar by default). */
+  function termsCard(ov) {
+    const tv = ov.terms;
+    if (!tv) return '';
+    return `<section class="card" id="terms-card">
+      <div class="card-head"><h3>${icon('scroll')} Grading terms · ${esc(ov.year.name)}</h3><span class="muted small">${tv.custom ? 'Dates set by you' : 'Default dates: ' + esc(tv.source)}</span></div>
+      <form data-act="terms">
+        <div class="terms-grid">${tv.terms.map((t) => `<div class="term-box ${t.n === tv.current ? 'current' : ''}">
+          <strong>${esc(t.name)}${t.n === tv.current ? ' <span class="pill pill-gold">now</span>' : ''}</strong>
+          <label class="field"><span>Starts</span><input type="date" name="t${t.n}s" value="${esc(t.startsOn)}" required></label>
+          <label class="field"><span>Ends</span><input type="date" name="t${t.n}e" value="${esc(t.endsOn)}" required></label></div>`).join('')}</div>
+        <div class="row-actions left"><button class="btn btn-primary btn-sm" type="submit">Save term dates</button>
+          ${tv.custom ? '<button class="btn btn-ghost btn-sm" type="button" id="terms-reset">Use the DepEd dates</button>' : ''}</div>
+      </form>
+      <p class="muted small">Each assessment counts in the term its date falls in. Changing term dates only regroups assessments: XP, gold, levels and badges never change. The class quest starts fresh each term; levels carry on for the whole year.</p>
+    </section>`;
+  }
+
   // Classes & Pupils: years, grades, sections, subjects, pupils (M2)
   // =============================================================================
   let manageNote = null; // feedback after adding pupils (e.g. skipped duplicates)
@@ -1484,6 +1658,7 @@
       </section>
       ${locked ? `<div class="notice warn">${icon('shield')}<div><strong>${esc(ov.year.name)} is completed and read-only.</strong> <a class="link" href="#/year?id=${encodeURIComponent(ov.year.id)}">Reopen it</a> to make changes.</div></div>` : ''}
       <fieldset class="plain-fieldset" ${locked ? 'disabled' : ''}>
+      ${termsCard(ov)}
       <div class="manage-grades">
         ${ov.grades.filter((g) => !g.archived).map((g) => gradeCard(g, ov)).join('')}
         <section class="card grade-card add-grade">
@@ -1510,6 +1685,10 @@
         if (msg) toast(msg);
       };
       const ov = this.ov;
+      const resetTerms = $('#terms-reset');
+      if (resetTerms) resetTerms.addEventListener('click', async () => {
+        try { await call('saveTerms', { requestId: newRequestId(), yearId: ov.year.id, reset: true }); await done('DepEd term dates restored'); } catch (e) { /* shown */ }
+      });
       const selClass = () => (($('[data-pupils-class]') || {}).dataset || {}).pupilsClass;
       view.querySelectorAll('form[data-act]').forEach((form) => form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
@@ -1518,6 +1697,7 @@
         const rq = { requestId: newRequestId() };
         try {
           switch (form.dataset.act) {
+            case 'terms': await call('saveTerms', Object.assign(rq, { yearId: ov.year.id, terms: [1, 2, 3].map((n) => ({ startsOn: f['t' + n + 's'], endsOn: f['t' + n + 'e'] })) })); return done('Term dates saved');
             case 'rename-year': await call('renameYear', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Renamed');
             case 'profile': await call('updateProfile', Object.assign(rq, { displayName: f.displayName, schoolName: f.schoolName })); return done('Profile saved');
             case 'new-grade': await call('saveGrade', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Grade added');
@@ -2136,9 +2316,12 @@
       });
     }
 
+    if (host.onUpdate && !IS_DISPLAY_WINDOW) host.onUpdate((st) => { updateInfo = Object.assign({}, updateInfo || {}, { state: st }); paintGlobalBanner(); });
+
     startup = await host.startup();
     if (startup.state === 'ready') { await reloadFromHost(); if (!IS_DISPLAY_WINDOW) await refreshBackupInfo(); }
     render();
+    refreshUpdateInfo();
   });
   /** Sidebar: which year and class is open. */
   function paintContext() {

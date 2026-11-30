@@ -22,4 +22,9 @@ contextBridge.exposeInMainWorld('cq', {
   openBackupFolder: () => ipcRenderer.invoke('backup:openFolder'),
   openDisplay: () => ipcRenderer.invoke('display:open'),
   exportPupils: (args) => ipcRenderer.invoke('csv:exportPupils', args),
+  // Automatic updates: status, "Restart now", and live state changes.
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  dismissUpdateNote: () => ipcRenderer.invoke('update:dismiss'),
+  onUpdate: (fn) => ipcRenderer.on('app:update', (ev, state) => fn(state)),
 });

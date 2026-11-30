@@ -44,7 +44,7 @@
     5: { id: 'armor', name: 'Hero Armor & Upgraded Gear', major: true },
     6: { id: 'pauldrons', name: 'Guardian Shoulder Guards' },
     7: { id: 'aura', name: 'Champion Aura', major: true },
-    8: { id: 'companion', name: 'Companion Pet' },
+    8: { id: 'pet_charm', name: 'Pet Charm (a glowing charm for your pet)' },
     9: { id: 'sparkles', name: 'Starlight Sparkles' },
     10: { id: 'legend', name: 'Legendary Crown & Wings', major: true },
   };
@@ -392,10 +392,99 @@
     return batch;
   }
 
+  // ---- Pets -------------------------------------------------------------------------
+  // Every pupil hatches a pet each academic year. It grows from "snacks" earned by good work:
+  // strong scores most of all, and also improvement, make-ups and completed activities, so no
+  // pupil is stuck with an egg. Growth is derived from results (like XP), so corrections correct
+  // it; a pet's stage, once reached, is kept (like appearance unlocks). Treats bought with gold
+  // add a little growth; accessories are cosmetic. Purchases are ledger rows the shop writes
+  // ("shop:<item>:<id>", undone by "refund:<that key>"); reconcile never touches them.
+  const PET = {
+    SPECIES: [
+      { id: 'dragon', name: 'Dragonling' },
+      { id: 'fox', name: 'Fox Sprite' },
+      { id: 'owl', name: 'Owlet' },
+      { id: 'turtle', name: 'Shellby' },
+      { id: 'bunny', name: 'Bunbun' },
+      { id: 'axolotl', name: 'Lotl' },
+    ],
+    STAGES: [
+      { min: 0, name: 'Egg' },
+      { min: 10, name: 'Hatchling' },
+      { min: 35, name: 'Buddy' },
+      { min: 80, name: 'Hero Pet' },
+      { min: 150, name: 'Mythic Pet' },
+    ],
+    // Snacks per finalized result. Score bands use the DepEd scale: 75% is passing.
+    SNACKS: { top: 3, great: 2, pass: 1, improve: 2, makeup: 1, activity: 1 },
+    BANDS: [[0.95, 'top'], [0.85, 'great'], [0.75, 'pass']],
+    SHOP: [
+      { id: 'treat', kind: 'treat', name: 'Star Snack', price: 6, growth: 2, desc: 'A tasty treat: +2 snacks of growth' },
+      { id: 'bow', kind: 'accessory', name: 'Ribbon Bow', price: 12 },
+      { id: 'scarf', kind: 'accessory', name: 'Cozy Scarf', price: 15 },
+      { id: 'hat', kind: 'accessory', name: 'Party Hat', price: 20 },
+      { id: 'shades', kind: 'accessory', name: 'Cool Shades', price: 25 },
+      { id: 'cape', kind: 'accessory', name: 'Tiny Cape', price: 30 },
+    ],
+  };
+  const shopItem = (id) => PET.SHOP.find((x) => x.id === id) || null;
+
+  /** Purchases still in force for one pupil: [{ key, itemId, at }] (refunded ones left out). */
+  function petPurchases(state, sid) {
+    const refunded = new Set();
+    for (const e of state.ledger) if (e.sid === sid && e.key.startsWith('refund:')) refunded.add(e.key.slice(7));
+    return state.ledger.filter((e) => e.sid === sid && e.key.startsWith('shop:') && !refunded.has(e.key))
+      .map((e) => ({ key: e.key, id: e.id, itemId: e.key.split(':')[1], at: e.at }));
+  }
+
+  /** Snacks earned by one pupil this year: { work, treats, total, counts }. */
+  function petGrowth(state, sid) {
+    const S = PET.SNACKS;
+    const counts = { top: 0, great: 0, pass: 0, improve: 0, makeup: 0, activity: 0, treat: 0 };
+    for (const a of state.assessments) {
+      if (!a.finalized) continue;
+      const r = (state.results[a.id] || {})[sid];
+      if (!r) continue;
+      if (a.kind === 'activity') { if (r.status === 'done') counts.activity++; continue; }
+      if (!SCORED.has(r.status) || r.score == null) continue;
+      const p = pct(r.score, a.max);
+      const band = PET.BANDS.find(([min]) => p >= min - 1e-9);
+      if (band) counts[band[1]]++;
+      if (r.status === 'makeup_done') counts.makeup++;
+    }
+    for (const key of computeTargets(state, { sids: new Set([sid]) }).keys()) if (key.endsWith(':improve')) counts.improve++;
+    let work = 0;
+    for (const k of Object.keys(S)) work += counts[k] * S[k];
+    const treat = shopItem('treat');
+    counts.treat = petPurchases(state, sid).filter((x) => x.itemId === 'treat').length;
+    const treats = counts.treat * treat.growth;
+    return { work, treats, total: work + treats, counts };
+  }
+  function petStageFor(growth) {
+    let i = 0;
+    PET.STAGES.forEach((st, k) => { if (growth >= st.min) i = k; });
+    return i;
+  }
+  /** Everything a screen needs about one pupil's pet. `peak` = highest stage reached (kept). */
+  function petInfo(state, sid, peak) {
+    const g = petGrowth(state, sid);
+    const reached = petStageFor(g.total);
+    const stage = Math.max(reached, peak || 0);
+    const next = PET.STAGES[stage + 1] || null;
+    const floor = PET.STAGES[stage].min;
+    return {
+      growth: g.total, work: g.work, treats: g.treats, counts: g.counts, stage, stageName: PET.STAGES[stage].name,
+      next: next && { name: next.name, at: next.min, toGo: Math.max(0, next.min - g.total) },
+      pct: next ? Math.max(0, Math.min(100, Math.round(((g.total - floor) / (next.min - floor)) * 100))) : 100,
+      accessories: Array.from(new Set(petPurchases(state, sid).map((x) => x.itemId).filter((id) => (shopItem(id) || {}).kind === 'accessory'))),
+    };
+  }
+
   const Engine = {
     RULES, LEVELS, UNLOCKS, STAGES, ACHIEVEMENTS, SCORE_STATUSES, ACTIVITY_STATUSES, SCORED,
     pct, baseXp, coinsFor, fmtPct, levelInfo, stageFor, validateScore,
     computeTargets, reconcile, scopeFor, totals, studentSummary, byDate, subjectFamily,
+    PET, shopItem, petPurchases, petGrowth, petStageFor, petInfo,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   else root.Engine = Engine;

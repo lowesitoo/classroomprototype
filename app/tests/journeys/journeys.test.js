@@ -721,7 +721,8 @@ test('projector window: celebrates, no raw scores, settings sync, closes', { ski
   for (const r of new Set(raw)) assert.equal(shown.includes(r), false, 'raw score ' + r + ' shown');
   await disp.eval(`document.querySelector('#dc-lb').click(), 1`);
   await H.waitFor(() => main.eval(`CQ.state.display.leaderboard === false`), 'setting synced to the main window');
-  await disp.eval(`document.querySelector('.dc-exit').click(), 1`);
+  // Click after this call returns: the window closes at once, which could drop the reply (flaky "page closed").
+  await disp.eval(`setTimeout(() => document.querySelector('.dc-exit').click(), 50), 1`);
   await H.waitFor(async () => !(await (await fetch(`http://127.0.0.1:${app.port}/json`)).json()).some((t) => t.url.includes('window=display')), 'display closed');
   assert.deepEqual(main.errors().concat(disp.errors()), []);
 });
@@ -774,7 +775,8 @@ test('security: no Node in the renderer, no navigation away, only allow-listed d
   await setupThroughUi(page, ['Ana Santos']);
   assert.equal(await page.eval(`typeof require + '|' + typeof process`), 'undefined|undefined');
   assert.deepEqual(await page.eval(`Object.keys(window.cq).sort()`), ['backupStatus', 'call', 'desktop', 'exportBackup', 'exportPupils', 'migrationFinalize', 'migrationPreview',
-    'migrationStartFresh', 'onChanged', 'openBackupFolder', 'openDisplay', 'platform', 'quit', 'restoreFromFile', 'restoreLocal', 'startup']);
+    'migrationStartFresh', 'onChanged', 'openBackupFolder', 'openDisplay', 'platform', 'quit', 'restoreFromFile', 'restoreLocal', 'startup',
+    'dismissUpdateNote', 'installUpdate', 'onUpdate', 'updateStatus'].sort());
   for (const m of ['addLedger', 'awardXp', 'save', 'savePatch', '__proto__', 'constructor']) {
     assert.equal(await page.eval(`window.cq.call(${JSON.stringify(m)}, { xp: 9999 }).then(() => 'accepted', () => 'refused')`), 'refused', m);
   }
@@ -849,7 +851,8 @@ test('M7: the packaged app — full teacher workflow, projector lock-down, offli
   assert.equal(await disp.eval('CQ.state'), null);
   assert.doesNotMatch(await disp.eval('JSON.stringify(CQ.display)'), /"(score|max|results|detail|ledger)"/);
   assert.match(await disp.eval(`window.cq.call('getClassView', {}).then(() => 'allowed', (e) => e.message)`), /not available in the classroom display/);
-  await disp.eval(`document.querySelector('.dc-exit').click(), 1`);
+  // Click after this call returns: the window closes at once, which could drop the reply (flaky "page closed").
+  await disp.eval(`setTimeout(() => document.querySelector('.dc-exit').click(), 50), 1`);
 
   // File paths from the screens can't escape the backups folder; unknown requests are refused.
   assert.match(JSON.stringify(await page.eval(`window.cq.restoreLocal('..\\\\..\\\\classroom-quest.db')`)), /Backup not found/);
@@ -904,4 +907,33 @@ test('packaged app starts with an empty workspace and bundled assets', { skip: s
   assert.deepEqual(page.errors(), []);
   await app.close();
   assert.ok(fs.existsSync(path.join(dir, 'classroom-quest.db')), 'used the isolated data folder');
+});
+
+test('first start after an update: data checked, teacher told, update recorded', { skip, timeout: 90000 }, async () => {
+  const W = require('../../db/workspace.js');
+  const dir = H.tempDir('cq-journey-');
+  const ws = W.open(path.join(dir, 'classroom-quest.db'));
+  ws.api.setupWorkspace({ requestId: 'upd-journey-0001', teacherName: 'Teacher U', yearName: 'SY 2026–2027', gradeName: 'Grade 4', subjects: ['Math'], pupils: ['Ana Santos'] });
+  ws.db.close();
+  fs.writeFileSync(path.join(dir, 'app-version.json'), JSON.stringify({ version: '0.2.0' }));
+  const version = JSON.parse(fs.readFileSync(path.join(H.APP_DIR, 'package.json'), 'utf8')).version;
+
+  const app = await H.launchApp(dir);
+  const main = await app.page('index.html#');
+  await ready(main);
+  await H.waitFor(() => main.eval(`!!document.querySelector('#global-banner .notice.good')`), 'updated banner');
+  const note = await main.eval(`document.querySelector('#global-banner').innerText`);
+  assert.ok(note.includes('updated to ' + version) && note.includes('everything is in place'), note);
+  await main.eval(`document.querySelector('#upd-dismiss').click(), 1`);
+  await H.waitFor(() => main.eval(`!document.querySelector('#global-banner .notice.good')`), 'banner dismissed');
+  assert.equal((await main.eval(`window.cq.updateStatus()`)).state.status, 'disabled', 'no update checks in tests / custom data folders');
+  assert.deepEqual(main.errors(), []);
+  await app.close();
+
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'app-version.json'), 'utf8')).version, version, 'new version recorded');
+  const ws2 = W.open(path.join(dir, 'classroom-quest.db'));
+  const ev = ws2.db.prepare("SELECT details_json FROM audit_events WHERE action = 'app_updated'").get();
+  ws2.db.close();
+  assert.ok(ev, 'app_updated audit event');
+  assert.deepEqual(Object.assign({}, JSON.parse(ev.details_json)), { from: '0.2.0', to: version, issues: 0 });
 });
