@@ -1296,17 +1296,44 @@
   function backupDue() { return backupWarnings().length > 0; }
   function lastBackupText() { return backupInfo && backupInfo.external ? ago(backupInfo.external.at) : 'never'; }
   /** Red banner on every screen after two failed automatic backups in a row (§9). */
+  // ---- Automatic updates: "ready to install", "postponed", and the first start after an update ----
+  let updateInfo = null; // { state, version, justUpdated }
+  async function refreshUpdateInfo() {
+    if (!host || !host.updateStatus || IS_DISPLAY_WINDOW) return;
+    try { updateInfo = await host.updateStatus(); } catch (e) { updateInfo = null; }
+    paintGlobalBanner();
+  }
+  function updateBanner() {
+    if (!updateInfo || IS_DISPLAY_WINDOW || !startup || startup.state !== 'ready') return '';
+    const j = updateInfo.justUpdated, st = updateInfo.state || {};
+    if (j) {
+      return j.ok
+        ? `<div class="notice good banner">${icon('spark')}<div><strong>Classroom Quest is updated to ${esc(j.to)}.</strong> Your classes were checked after the update: everything is in place. <button type="button" class="link-btn" id="upd-dismiss">OK</button></div></div>`
+        : `<div class="notice bad banner">${icon('shield')}<div><strong>Updated to ${esc(j.to)}, but the data check found problems:</strong> ${j.issues.map(esc).join('; ')}.
+          A backup from just before the update is in Data &amp; Backup. <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></div></div>`;
+    }
+    if (st.status === 'ready') return `<div class="notice banner">${icon('spark')}<div><strong>An update (${esc(st.version)}) is ready.</strong> It installs when you close Classroom Quest, after a safety backup of your classes.
+      <button type="button" class="btn btn-sm btn-primary" id="upd-now">Restart now</button></div></div>`;
+    if (st.status === 'postponed') return `<div class="notice warn banner">${icon('shield')}<div><strong>Update postponed.</strong> ${esc(st.error)}</div></div>`;
+    return '';
+  }
   function paintGlobalBanner() {
     const el = $('#global-banner');
     if (!el) return;
     const f = backupInfo && backupInfo.automatic ? backupInfo.automatic.failures : 0;
-    const show = f >= 2 && !IS_DISPLAY_WINDOW && startup && startup.state === 'ready';
-    el.hidden = !show;
-    el.innerHTML = show ? `<div class="notice bad banner">${icon('shield')}<div><strong>Automatic backups are failing</strong> (${f} times in a row: ${esc(backupInfo.automatic.lastError || 'unknown error')}).
+    const showBackup = f >= 2 && !IS_DISPLAY_WINDOW && startup && startup.state === 'ready';
+    const upd = updateBanner();
+    el.hidden = !showBackup && !upd;
+    const show = showBackup;
+    el.innerHTML = upd + (show ? `<div class="notice bad banner">${icon('shield')}<div><strong>Automatic backups are failing</strong> (${f} times in a row: ${esc(backupInfo.automatic.lastError || 'unknown error')}).
       Save a backup to a USB drive or another location now. <span class="row-actions left"><button type="button" class="btn btn-sm btn-primary" id="banner-backup">Back up now</button>
-      <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></span></div></div>` : '';
+      <a class="btn btn-sm btn-ghost" href="#/data">Data &amp; Backup</a></span></div></div>` : '');
     const b = $('#banner-backup');
     if (b) b.addEventListener('click', exportBackup);
+    const now = $('#upd-now');
+    if (now) now.addEventListener('click', async () => { now.disabled = true; now.textContent = 'Backing up and restarting…'; if (!(await host.installUpdate())) { now.disabled = false; await refreshUpdateInfo(); } });
+    const dis = $('#upd-dismiss');
+    if (dis) dis.addEventListener('click', async () => { await host.dismissUpdateNote(); await refreshUpdateInfo(); });
   }
   function paintBackupStatus() {
     paintGlobalBanner();
@@ -2289,9 +2316,12 @@
       });
     }
 
+    if (host.onUpdate && !IS_DISPLAY_WINDOW) host.onUpdate((st) => { updateInfo = Object.assign({}, updateInfo || {}, { state: st }); paintGlobalBanner(); });
+
     startup = await host.startup();
     if (startup.state === 'ready') { await reloadFromHost(); if (!IS_DISPLAY_WINDOW) await refreshBackupInfo(); }
     render();
+    refreshUpdateInfo();
   });
   /** Sidebar: which year and class is open. */
   function paintContext() {

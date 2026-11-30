@@ -45,6 +45,9 @@ const DISPLAY_METHODS = new Set(['getDisplayData', 'saveDisplaySettings']);
 const DISPLAY_CHANNELS = new Set(['app:startup', 'api:call']);
 
 let data, mainWin, displayWin;
+const { createUpdater, versionChange } = require('./updater.js');
+let updater = null;
+let justUpdated = null; // { from, to, ok, issues } on the first start after an update
 const autoBackup = () => { try { data.autoBackupIfDue(); } catch (e) { console.error('Automatic backup failed:', e.message); } };
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -165,6 +168,9 @@ function registerIpc() {
   handle('migration:startFresh', () => { data.migrationStartFresh(); return { ok: true }; });
 
   handle('backup:status', () => data.backupStatus());
+  handle('update:status', () => ({ state: updater ? updater.state : { status: 'disabled' }, version: app.getVersion(), justUpdated }));
+  handle('update:install', () => (updater ? updater.installNow() : false));
+  handle('update:dismiss', () => { justUpdated = null; return true; });
 
   handle('backup:export', async (ev) => {
     const res = await ask.save(parentOf(ev), {
@@ -314,9 +320,51 @@ app.whenReady().then(() => {
   registerIpc();
   autoBackup();
   setInterval(autoBackup, 60 * 60 * 1000);
+  afterUpdateCheck();
+  startUpdater();
   createMainWindow();
   screen.on('display-removed', onDisplayRemoved);
 });
+
+// ---- Automatic updates (electron/updater.js, docs/auto-update-plan.md) -----------------------------
+/**
+ * Windows installed builds only. Never in development, tests or with a custom data folder. macOS
+ * needs a Developer ID signature for updates (not yet), so Mac teachers keep installing by hand.
+ */
+function updatesEnabled() {
+  return app.isPackaged && process.platform === 'win32' && !process.env.CQ_DATA_DIR && !TEST_AUTOMATION && process.env.CQ_NO_UPDATES !== '1';
+}
+function startUpdater() {
+  const enabled = updatesEnabled();
+  updater = createUpdater({
+    enabled,
+    autoUpdater: enabled ? require('electron-updater').autoUpdater : null,
+    backup: () => data.safetyBackup('update'),
+    notify: (state) => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('app:update', state); },
+    log: (m) => console.error(m),
+  });
+  if (!enabled) return;
+  setTimeout(() => updater.check(), 30 * 1000); // let the app settle first
+  setInterval(() => updater.check(), 4 * 60 * 60 * 1000);
+}
+/** First start after an update: record it, check the data, and tell the teacher how it went. */
+function afterUpdateCheck() {
+  const file = path.join(app.getPath('userData'), 'app-version.json');
+  let previous = null;
+  try { previous = JSON.parse(fs.readFileSync(file, 'utf8')).version; } catch (e) { /* first run */ }
+  const change = versionChange(previous, app.getVersion());
+  try { fs.writeFileSync(file, JSON.stringify({ version: app.getVersion(), at: new Date().toISOString() })); } catch (e) { /* read-only? try next start */ }
+  if (!change || data.state !== 'ready') return;
+  try {
+    const ws = data.requireWorkspace();
+    const r = ws.api.checkData();
+    const issues = r.issues.concat(r.years.filter((y) => y.mismatches).map((y) => `${y.year}: ${y.mismatches} reward totals differ`));
+    ws.audit('app_updated', null, Object.assign({}, change, { issues: issues.length }));
+    justUpdated = Object.assign({}, change, { ok: issues.length === 0, issues });
+  } catch (e) {
+    justUpdated = Object.assign({}, change, { ok: false, issues: [e.message] });
+  }
+}
 
 /** Close the database once, after a last daily backup if one is due. */
 let shutDown = false;
@@ -324,6 +372,8 @@ function shutdown() {
   if (shutDown || !data) return;
   shutDown = true;
   try { data.autoBackupIfDue(); } catch (e) { /* recorded in settings; shown next start */ }
+  // A downloaded update installs only after a verified safety backup, made while the data is still open.
+  if (updater) updater.prepareInstall();
   data.close();
 }
 
