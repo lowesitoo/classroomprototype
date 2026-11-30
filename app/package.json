@@ -116,8 +116,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "almitsolutions",
-        "repo": "classroom-quest-releases",
+        "owner": "lowesitoo",
+        "repo": "classroomprototype",
         "releaseType": "release"
       }
     ]

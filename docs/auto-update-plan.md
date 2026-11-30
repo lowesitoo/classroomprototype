@@ -1,6 +1,6 @@
 # Classroom Quest: automatic updates plan
 
-**Date:** 30 November 2026 · **Status:** D1 decided (GitHub releases repository); updater implemented in 0.3.0 (§10). Not yet released.
+**Date:** 30 November 2026 · **Status:** D1 decided (GitHub Releases on `lowesitoo/classroomprototype`); updater implemented in 0.3.0 (§10). Not yet released.
 **Goal:** teachers never download an installer again after one last manual install, and an update never loses or damages their class data.
 
 ## 1. Why data is already safe across installs
@@ -72,7 +72,7 @@ Unsigned updates install fine through electron-updater. Signing (Azure Trusted S
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Where installers are hosted | **A public GitHub "releases-only" repository** (free, HTTPS, works with electron-updater, no secrets in the app). Alternative: Cloudflare R2 (generic provider), nearly free, if the releases shouldn't be public. The Vercel site is better kept for the demo than for ~100 MB installers. |
+| D1 | Where installers are hosted | **Decided: GitHub Releases on the public `lowesitoo/classroomprototype`.** Originally proposed: a public GitHub "releases-only" repository (free, HTTPS, works with electron-updater, no secrets in the app). Alternative: Cloudflare R2 (generic provider), nearly free, if the releases shouldn't be public. The Vercel site is better kept for the demo than for ~100 MB installers. |
 | D2 | Install timing | **On close** (silent), plus a "Restart now" button. Never force a restart. |
 | D3 | Windows code signing before wider rollout | Yes: Azure Trusted Signing |
 | D4 | Apple Developer account for Mac auto-update | Only if Mac teachers are in scope beyond the pilot |
@@ -102,8 +102,8 @@ Unsigned updates install fine through electron-updater. Signing (Azure Trusted S
 
 ### Still to do before the first release
 
-1. Create the **public** repository `classroom-quest-releases` on the GitHub account that will own releases (it only ever holds release files, never source code).
-2. Done: `build.publish[0].owner` is `almitsolutions`. **Whoever owns this repository can push updates to every teacher's computer**: use an organisation or account with 2-factor sign-in, and limit who can publish.
+1. Done: releases are published on the existing public repository **`lowesitoo/classroomprototype`** (its source is already public, so a separate releases-only repository adds nothing). The updater reads its GitHub Releases.
+2. Done: `build.publish[0]` is `lowesitoo/classroomprototype`. **Whoever controls this account can push updates to every teacher's computer**: keep 2-factor sign-in on, and limit who can publish releases.
 3. Create a fine-grained GitHub token for that repository only (Contents: read and write), and set it as `GH_TOKEN` in the shell that releases. Never commit it.
 4. `cd app && npm run release:win`: gate → all tests → build → upload installer, blockmap and `latest.yml` as a published GitHub release.
 5. Pilot: install 0.3.0 by hand once (it's the first version with the updater). Then publish 0.3.1 and confirm it installs on close, the `before-update` backup exists, and the green banner appears.
