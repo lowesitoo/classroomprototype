@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const { DatabaseSync } = require('node:sqlite');
 const E = require('../src/js/engine.js');
 const CSV = require('./csv.js');
+const T = require('./terms.js');
 
 const FORMAT = 2;
 const APP_ID = 'classroom-quest';
@@ -40,6 +41,8 @@ function uuidv7() {
 }
 const now = () => new Date().toISOString();
 const today = () => new Date().toISOString().slice(0, 10);
+// The computer's own calendar date (term changes follow the teacher's clock, not UTC).
+const localToday = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 
 // ---- small validators ---------------------------------------------------------------
 const isStr = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= (max || 200);
@@ -183,6 +186,16 @@ function createWorkspace(db, file) {
     return !!last && last.action === 'reopen';
   }
 
+  // ---- grading terms (three per year; see db/terms.js) ---------------------------------------
+  /** { terms, custom, current }: saved dates, else the DepEd defaults for that year. */
+  function termsOf(yearId) {
+    const saved = kvGet('terms:' + yearId, null);
+    const terms = saved || T.defaultTerms(year(yearId));
+    return { terms, custom: !!saved, current: T.termOf(localToday(), terms), source: T.SOURCE };
+  }
+  /** Term of a ledger row: its assessment's date, else (badges, opening XP) the day it was posted. */
+  function ledgerTerm(e, dateOf, terms) { return T.termOf((e.aId && dateOf.get(e.aId)) || e.at, terms); }
+
   // ---- the engine's view of one academic year ----------------------------------------------
   function engineState(yearId) {
     const pupils = q(`SELECT p.* FROM pupils p JOIN enrollments e ON e.pupil_id = p.id WHERE e.year_id = ? ORDER BY e.created_at, e.rowid`).all(yearId);
@@ -281,6 +294,9 @@ function createWorkspace(db, file) {
     const pupils = st.students.filter((s) => roster.has(s.id));
     const isCarry = (e) => e.key.startsWith('carry:');
     const mine = st.ledger.filter((e) => roster.has(e.sid));
+    const tv = termsOf(ctx.year_id);
+    const dateOf = new Map(st.assessments.map((a) => [a.id, a.date]));
+    const term = tv.terms[tv.current - 1];
     const since = st.ledger.reduce((m, e) => Math.max(m, Date.parse(e.at)), 0) - 14 * 864e5;
     const recent = mine.filter((e) => !isCarry(e) && Date.parse(e.at) >= since);
     const scored = st.assessments.filter((a) => a.finalized && a.kind === 'score').sort(E.byDate);
@@ -326,7 +342,9 @@ function createWorkspace(db, file) {
       className: classLabel(ctx),
       yearName: ctx.year_name,
       quest: kvGet('quest', DEFAULT_QUEST),
-      questXp: mine.reduce((n, e) => (isCarry(e) ? n : n + e.xp), 0),
+      termName: term.name,
+      // The class quest runs per term: XP earned together in the current term.
+      questXp: mine.reduce((n, e) => (isCarry(e) || ledgerTerm(e, dateOf, tv.terms) !== tv.current ? n : n + e.xp), 0),
       display: kvGet('display', DEFAULT_DISPLAY),
       pupils: pupils.map((s) => { const sum = E.studentSummary(st, s.id);
         return { id: s.id, name: s.name, displayName: s.displayName, archetype: s.archetype, skin: s.skin, hair: s.hair, hairStyle: s.hairStyle,
@@ -493,12 +511,16 @@ function createWorkspace(db, file) {
       const classAssessments = q('SELECT * FROM assessments WHERE subject_id IN (SELECT id FROM subjects WHERE class_id = ?) AND status <> \'archived\' ORDER BY date, created_at').all(ctx.class_id)
         .filter((a) => subjectIds.has(a.subject_id));
       const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
+      const tv = termsOf(yearId);
+      const termOfDate = (d) => T.termOf(d, tv.terms);
+      const dateOf = new Map(st.assessments.map((a) => [a.id, a.date]));
+      for (const e of st.ledger) e.term = ledgerTerm(e, dateOf, tv.terms);
       const results = {};
       for (const a of classAssessments) results[a.id] = st.results[a.id] || {};
       // Archived assessments stay visible to the teacher (D6), with their results, outside the reward screens.
       const archived = q("SELECT a.*, s.name AS subject_name FROM assessments a JOIN subjects s ON s.id = a.subject_id WHERE s.class_id = ? AND a.status = 'archived' ORDER BY a.date, a.created_at")
         .all(ctx.class_id).map((a) => ({ id: a.id, title: a.title, subject: a.subject_name, category: a.category, kind: a.kind,
-          max: a.max == null ? undefined : a.max, date: a.date, results: st.results[a.id] || {} }));
+          max: a.max == null ? undefined : a.max, date: a.date, term: termOfDate(a.date), results: st.results[a.id] || {} }));
       return {
         version: 2,
         context: { yearId, yearName: ctx.year_name, yearStatus: ctx.year_status, gradeName: ctx.grade_name, className: ctx.class_name, classId: ctx.class_id, subjects },
@@ -506,7 +528,10 @@ function createWorkspace(db, file) {
         students: st.students.filter((s) => roster.has(s.id)),
         otherPupils: st.students.filter((s) => !roster.has(s.id)),
         assessments: classAssessments.map((a) => ({ id: a.id, title: a.title, subject: subjectName.get(a.subject_id), subjectId: a.subject_id,
-          category: a.category, kind: a.kind, max: a.max == null ? undefined : a.max, date: a.date, finalized: a.status === 'final', pending: a.status === 'draft' })),
+          category: a.category, kind: a.kind, max: a.max == null ? undefined : a.max, date: a.date, term: termOfDate(a.date), finalized: a.status === 'final', pending: a.status === 'draft' })),
+        terms: tv.terms,
+        currentTerm: tv.current,
+        termsCustom: tv.custom,
         results,
         archived,
         subjectXp: subjectXp(yearId),
@@ -890,6 +915,22 @@ function createWorkspace(db, file) {
 
     // ---- M2: pupils and enrollment -----------------------------------------------------------
     /** Everything the Classes & Pupils screen needs for one year. */
+    /** Set the three term dates of a year (DepEd defaults until saved). Rewards never change. */
+    saveTerms(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'saveTerms', () => {
+        const y = activeYear(args.yearId);
+        let terms;
+        if (args.reset) { q('DELETE FROM kv WHERE key = ?').run('terms:' + y.id); terms = T.defaultTerms(y); }
+        else {
+          try { terms = T.validate(args.terms); } catch (msg) { throw new UserError(String(msg)); }
+          kvSet('terms:' + y.id, terms);
+        }
+        audit('terms_saved', y.id, { reset: !!args.reset, terms: terms.map((t) => `${t.name}: ${t.startsOn} to ${t.endsOn}`) });
+        return { ok: true, terms };
+      });
+    },
+
     getYearOverview(args) {
       const y = year(args && args.yearId);
       need(y, 'Academic year not found');
@@ -907,6 +948,7 @@ function createWorkspace(db, file) {
       const available = q('SELECT * FROM pupils WHERE archived_at IS NULL ORDER BY last_name, first_name').all().filter((p) => !enrolledIds.has(p.id));
       return {
         year: { id: y.id, name: y.name, status: y.status },
+        terms: termsOf(y.id),
         grades,
         pupils: enrolled.map((p) => Object.assign(pupilOut(p), { classId: p.class_id, left: !!p.ended_at })),
         notEnrolled: available.map(pupilOut),

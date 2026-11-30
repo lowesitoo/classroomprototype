@@ -91,8 +91,24 @@
   function recentXp(sid, since) {
     return state.ledger.reduce((n, e) => (e.sid === sid && !isCarry(e) && Date.parse(e.at) >= since ? n + e.xp : n), 0);
   }
-  // The class quest counts this class's pupils only (the ledger covers the whole year).
-  function termXp() { const on = new Set(state.students.map((s) => s.id)); return state.ledger.reduce((n, e) => (isCarry(e) || !on.has(e.sid) ? n : n + e.xp), 0); }
+  // ---- grading terms (three per year, DepEd three-term calendar) ----
+  const terms = () => state.terms || [];
+  const termName = (n) => { const t = terms()[n - 1]; return t ? t.name : 'Term ' + n; };
+  const termRange = (t) => `${fmtDate(t.startsOn + 'T12:00:00')} – ${fmtDate(t.endsOn + 'T12:00:00')}`;
+  /** The term picked on the dashboard (?term=1..3 or all), else the current one. */
+  function pickedTerm(route) {
+    const v = route && route.query.get('term');
+    if (v === 'all') return 'all';
+    const n = Number(v);
+    return n >= 1 && n <= terms().length ? n : state.currentTerm || 1;
+  }
+  const inTerm = (term, n) => n === 'all' || term === n;
+  // The class quest counts this class's pupils only (the ledger covers the whole year), per term.
+  function termXp(n) {
+    const on = new Set(state.students.map((s) => s.id));
+    return state.ledger.reduce((sum, e) => (isCarry(e) || !on.has(e.sid) || !inTerm(e.term, n) ? sum : sum + e.xp), 0);
+  }
+  function termChip(n) { return n ? `<span class="term-chip" title="${esc(termRange(terms()[n - 1] || { startsOn: '', endsOn: '' }))}">${esc(termName(n))}</span>` : ''; }
   function scoredHistory(sid) {
     return state.assessments.filter((a) => a.finalized && a.kind === 'score').sort(E.byDate).map((a) => {
       const r = (state.results[a.id] || {})[sid];
@@ -136,16 +152,20 @@
   // 1. Teacher Dashboard
   // =============================================================================
   const dashboard = {
-    html() {
+    html(route) {
+      const tsel = pickedTerm(route);
+      const questTerm = tsel === 'all' ? state.currentTerm || 1 : tsel;
+      const selLabel = tsel === 'all' ? 'this year' : 'in ' + termName(tsel);
       const ci = state.classInfo;
       const sums = state.students.map((s) => summary(s.id));
       const avgLevel = sums.length ? sums.reduce((n, x) => n + x.level, 0) / sums.length : 0; // empty class: 0, not NaN
       const since = periodStart();
       const badgeCount = Object.values(state.achievements).reduce((n, o) => n + Object.keys(o).length, 0);
-      const txp = termXp();
-      const questPct = Math.min(100, Math.round((txp / ci.quest.goal) * 100));
+      const qxp = termXp(questTerm);
+      const txp = termXp(tsel);
+      const questPct = Math.min(100, Math.round((qxp / ci.quest.goal) * 100));
       const pending = state.assessments.filter((a) => !a.finalized);
-      const recent = state.assessments.filter((a) => a.finalized).sort(E.byDate).reverse().slice(0, 5);
+      const recent = state.assessments.filter((a) => a.finalized && inTerm(a.term, tsel)).sort(E.byDate).reverse().slice(0, 5);
 
       const excellence = state.students.map((s) => ({ s, avg: avgRecent(s.id) })).filter((x) => x.avg != null)
         .sort((a, b) => b.avg - a.avg).slice(0, 3);
@@ -160,16 +180,22 @@
       }
 
       return `
-      ${pageHead(`Good morning, ${esc(ci.teacher)}`, `${esc(ci.name)} · ${esc(ci.term)} · ${state.students.length} pupils`,
+      ${pageHead(`Good morning, ${esc(ci.teacher)}`, `${esc(ci.name)} · ${esc(ci.term)} · ${esc(termName(state.currentTerm || 1))} · ${state.students.length} pupils`,
         `<a class="btn btn-ghost" href="#/display">${icon('screen')} Classroom display</a><a class="btn btn-primary" href="#/scores">${icon('quill')} Enter scores</a>`)}
       ${backupDue() ? `<div class="notice warn">${icon('shield')}<div><strong>Back up your class.</strong> Last backup to a file: ${lastBackupText()}. <a class="link" href="#/data">Go to Data &amp; Backup →</a></div></div>` : ''}
 
+      <nav class="term-tabs" aria-label="Grading term">
+        ${terms().map((t) => `<a class="chip-btn ${tsel === t.n ? 'on' : ''}" href="#/dashboard?term=${t.n}" title="${esc(termRange(t))}">${esc(t.name)}${t.n === state.currentTerm ? ' <span>now</span>' : ''}</a>`).join('')}
+        <a class="chip-btn ${tsel === 'all' ? 'on' : ''}" href="#/dashboard?term=all">Whole year</a>
+        ${terms().length && tsel !== 'all' ? `<span class="muted small">${esc(termRange(terms()[tsel - 1]))}</span>` : ''}
+      </nav>
+
       <section class="hero-banner">
         <div class="hero-text">
-          <span class="eyebrow">Class Quest</span>
+          <span class="eyebrow">Class Quest · ${esc(termName(questTerm))}</span>
           <h2>${esc(ci.quest.name)}</h2>
-          <p>Every pupil's XP this academic year powers the class goal. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
-          <div class="quest-bar ${questPct < 45 ? 'low' : ''}" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(txp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
+          <p>Every pupil's XP in ${esc(termName(questTerm))} powers the class goal. It starts fresh each term. Reward: <strong>${esc(ci.quest.reward)}</strong>.</p>
+          <div class="quest-bar ${questPct < 45 ? 'low' : ''}" role="progressbar" aria-valuenow="${questPct}" aria-valuemin="0" aria-valuemax="100" aria-label="Class quest progress"><div style="width:${questPct}%"></div><span>${fmt(qxp)} / ${fmt(ci.quest.goal)} XP · ${questPct}%</span></div>
         </div>
         <div class="hero-party">${state.students.slice().sort((a, b) => summary(b.id).level - summary(a.id).level).slice(0, 5).map((s, i) => `<div class="party-${i}">${charOf(s, 96)}</div>`).join('')}</div>
       </section>
@@ -177,7 +203,7 @@
       <section class="stat-row">
         ${statCard('users', 'Pupils', state.students.length, 'in ' + esc(ci.name))}
         ${statCard('shield', 'Average level', avgLevel.toFixed(1), sums.filter((x) => x.level >= 5).length + ' pupils at Level 5+')}
-        ${statCard('gem', 'XP earned this year', fmt(txp), fmt(state.students.reduce((n, s) => n + recentXp(s.id, since), 0)) + ' in the last 14 days')}
+        ${statCard('gem', 'XP earned ' + selLabel, fmt(txp), fmt(state.students.reduce((n, s) => n + recentXp(s.id, since), 0)) + ' in the last 14 days')}
         ${statCard('badge', 'Badges earned', badgeCount, 'across ' + E.ACHIEVEMENTS.length + ' achievement types')}
       </section>
 
@@ -197,18 +223,18 @@
       </div>
 
       <section class="card">
-        <div class="card-head"><h3>${icon('scroll')} Recent assessments</h3><span class="muted small">Class averages are teacher-only and never shown on the display.</span></div>
+        <div class="card-head"><h3>${icon('scroll')} Recent assessments ${tsel === 'all' ? '' : '· ' + esc(termName(tsel))}</h3><span class="muted small">Class averages are teacher-only and never shown on the display.</span></div>
         <table class="table"><thead><tr><th>Assessment</th><th>Subject</th><th>Date</th><th>Entered</th><th>Class avg</th><th></th></tr></thead><tbody>
         ${recent.map((a) => {
           const res = state.results[a.id] || {};
           const done = Object.values(res).filter((r) => (a.kind === 'activity' ? r.status === 'done' : E.SCORED.has(r.status))).length;
           const pcts = Object.values(res).filter((r) => E.SCORED.has(r.status) && r.score != null).map((r) => E.pct(r.score, a.max));
           const avg = pcts.length ? pcts.reduce((x, y) => x + y, 0) / pcts.length : null;
-          return `<tr><td><strong>${esc(a.title)}</strong></td><td>${subjectChip(a.subject)}</td><td>${fmtDate(a.date + 'T12:00:00')}</td>
+          return `<tr><td><strong>${esc(a.title)}</strong></td><td>${subjectChip(a.subject)}</td><td>${fmtDate(a.date + 'T12:00:00')} ${termChip(a.term)}</td>
             <td>${done}/${state.students.length}</td>
             <td>${a.kind === 'activity' ? '<span class="muted">completion</span>' : avg == null ? '—' : `<div class="mini-bar"><div style="width:${Math.round(avg * 100)}%"></div></div> ${E.fmtPct(avg)}`}</td>
             <td><a class="link" href="#/scores?a=${a.id}">Edit</a></td></tr>`;
-        }).join('')}
+        }).join('') || `<tr><td colspan="6" class="muted">No saved assessments ${esc(selLabel)} yet.</td></tr>`}
         </tbody></table>
       </section>
 
@@ -340,7 +366,7 @@
       this.aId = a.id;
       const draft = getDraft(a);
       const statuses = a.kind === 'activity' ? E.ACTIVITY_STATUSES : E.SCORE_STATUSES;
-      const opts = (list) => list.map((x) => `<option value="${x.id}" ${x.id === a.id ? 'selected' : ''}>${esc(x.title)}${x.finalized ? '' : ' — new'}</option>`).join('');
+      const opts = (list) => list.map((x) => `<option value="${x.id}" ${x.id === a.id ? 'selected' : ''}>${esc(x.title)} · ${esc(termName(x.term))}${x.finalized ? '' : ' — new'}</option>`).join('');
       const saved = state.assessments.filter((x) => x.finalized).sort(E.byDate).reverse();
       const showNew = route.query.get('new') === '1';
 
@@ -350,6 +376,7 @@
         <div class="field grow"><label for="as-select">Assessment</label>
           <select id="as-select"><optgroup label="Waiting for scores">${opts(pendingFirst)}</optgroup><optgroup label="Saved — open to correct">${opts(saved)}</optgroup></select></div>
         <div class="field"><label>Subject</label><div class="static">${subjectChip(a.subject)} ${esc(a.category)}</div></div>
+        <div class="field"><label>Term</label><div class="static">${termChip(a.term)}</div></div>
         <div class="field"><label>Date</label><div class="static">${fmtDate(a.date + 'T12:00:00')}</div></div>
         ${a.kind === 'activity' ? `<div class="field"><label>Type</label><div class="static">Completion · +${E.RULES.activityXp} XP each</div></div>`
           : `<div class="field"><label for="max-in">Max score</label><input id="max-in" type="number" min="1" step="1" value="${draft.max}" ${a.finalized ? 'disabled title="Locked after saving to keep past rewards comparable"' : ''}><div class="err" id="max-err"></div></div>`}
@@ -665,7 +692,8 @@
           <div class="field"><label for="qn-max">Max</label><input id="qn-max" type="number" min="1" value="20"></div>
           <div class="field actions"><button class="btn btn-primary btn-sm" type="submit">Create</button></div>
         </div>
-        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.</p>
+        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.
+        New assessments are dated today (${esc(termName(state.currentTerm || 1))}); to file one under another term, change its date in the assessment details before saving.</p>
       </form>`;
   }
   function subjectOptions() {
@@ -845,6 +873,16 @@
         <span class="sx-bar"><span style="width:${Math.max(2, Math.round((Math.max(0, r.xp) / top) * 100))}%"></span></span><span class="sx-xp">${fmt(r.xp)} XP</span></li>`).join('')}</ul>`;
   }
 
+  /** XP per term for one pupil (teacher view): the level is still one per year. */
+  function termBreakdown(sid) {
+    if (!terms().length) return '';
+    const rows = terms().map((t) => ({ t, xp: state.ledger.reduce((n, e) => (e.sid === sid && !isCarry(e) && e.term === t.n ? n + e.xp : n), 0) }));
+    const top = Math.max(1, ...rows.map((r) => r.xp));
+    return `<h3>XP by term <span class="tag-private">Teacher view</span></h3>
+      <ul class="term-xp">${rows.map((r) => `<li data-term="${r.t.n}"><span class="sx-name">${esc(r.t.name)}${r.t.n === state.currentTerm ? ' · now' : ''}</span>
+        <span class="sx-bar"><span style="width:${Math.max(2, Math.round((Math.max(0, r.xp) / top) * 100))}%"></span></span><span class="sx-xp">${fmt(r.xp)} XP</span></li>`).join('')}</ul>`;
+  }
+
   // =============================================================================
   // 4. Character Progression
   // =============================================================================
@@ -914,6 +952,7 @@
           </div>
           <div class="m-body">
             ${subjectBreakdown(s.id, sm.xp)}
+            ${termBreakdown(s.id)}
             <h3>Evolution</h3>
             <div class="evo-track">${STAGE_LEVELS.map((lv, i) => {
               const unlocked = sm.appearanceLevel >= lv;
@@ -979,9 +1018,9 @@
         <div class="d-stars" aria-hidden="true"></div>
         <header class="d-head">
           <div class="d-crest">${A.star(20, 20, 18, '#f5c542').replace('<polygon', '<svg viewBox="0 0 40 40" width="46" height="46"><polygon') + '</svg>'}</div>
-          <div><h1>${esc(dd.className)}</h1><p>Our adventure in ${esc(dd.yearName)}</p></div>
+          <div><h1>${esc(dd.className)}</h1><p>Our adventure in ${esc(dd.termName ? dd.termName + ' · ' : '')}${esc(dd.yearName)}</p></div>
           <div class="d-quest">
-            <div class="d-quest-top"><span>Class Quest · <strong>${esc(dd.quest.name)}</strong></span><span>${questPct}%</span></div>
+            <div class="d-quest-top"><span>${esc(dd.termName || 'Class')} Quest · <strong>${esc(dd.quest.name)}</strong></span><span>${questPct}%</span></div>
             <div class="d-quest-bar"><div style="width:${questPct}%"></div></div>
             <div class="d-quest-foot">Together: ${fmt(dd.questXp)} / ${fmt(dd.quest.goal)} XP · Reward: ${esc(dd.quest.reward)}</div>
           </div>
@@ -1453,6 +1492,24 @@
   }
 
   // =============================================================================
+  /** The three grading terms of a year (DepEd three-term calendar by default). */
+  function termsCard(ov) {
+    const tv = ov.terms;
+    if (!tv) return '';
+    return `<section class="card" id="terms-card">
+      <div class="card-head"><h3>${icon('scroll')} Grading terms · ${esc(ov.year.name)}</h3><span class="muted small">${tv.custom ? 'Dates set by you' : 'Default dates: ' + esc(tv.source)}</span></div>
+      <form data-act="terms">
+        <div class="terms-grid">${tv.terms.map((t) => `<div class="term-box ${t.n === tv.current ? 'current' : ''}">
+          <strong>${esc(t.name)}${t.n === tv.current ? ' <span class="pill pill-gold">now</span>' : ''}</strong>
+          <label class="field"><span>Starts</span><input type="date" name="t${t.n}s" value="${esc(t.startsOn)}" required></label>
+          <label class="field"><span>Ends</span><input type="date" name="t${t.n}e" value="${esc(t.endsOn)}" required></label></div>`).join('')}</div>
+        <div class="row-actions left"><button class="btn btn-primary btn-sm" type="submit">Save term dates</button>
+          ${tv.custom ? '<button class="btn btn-ghost btn-sm" type="button" id="terms-reset">Use the DepEd dates</button>' : ''}</div>
+      </form>
+      <p class="muted small">Each assessment counts in the term its date falls in. Changing term dates only regroups assessments: XP, gold, levels and badges never change. The class quest starts fresh each term; levels carry on for the whole year.</p>
+    </section>`;
+  }
+
   // Classes & Pupils: years, grades, sections, subjects, pupils (M2)
   // =============================================================================
   let manageNote = null; // feedback after adding pupils (e.g. skipped duplicates)
@@ -1484,6 +1541,7 @@
       </section>
       ${locked ? `<div class="notice warn">${icon('shield')}<div><strong>${esc(ov.year.name)} is completed and read-only.</strong> <a class="link" href="#/year?id=${encodeURIComponent(ov.year.id)}">Reopen it</a> to make changes.</div></div>` : ''}
       <fieldset class="plain-fieldset" ${locked ? 'disabled' : ''}>
+      ${termsCard(ov)}
       <div class="manage-grades">
         ${ov.grades.filter((g) => !g.archived).map((g) => gradeCard(g, ov)).join('')}
         <section class="card grade-card add-grade">
@@ -1510,6 +1568,10 @@
         if (msg) toast(msg);
       };
       const ov = this.ov;
+      const resetTerms = $('#terms-reset');
+      if (resetTerms) resetTerms.addEventListener('click', async () => {
+        try { await call('saveTerms', { requestId: newRequestId(), yearId: ov.year.id, reset: true }); await done('DepEd term dates restored'); } catch (e) { /* shown */ }
+      });
       const selClass = () => (($('[data-pupils-class]') || {}).dataset || {}).pupilsClass;
       view.querySelectorAll('form[data-act]').forEach((form) => form.addEventListener('submit', async (ev) => {
         ev.preventDefault();
@@ -1518,6 +1580,7 @@
         const rq = { requestId: newRequestId() };
         try {
           switch (form.dataset.act) {
+            case 'terms': await call('saveTerms', Object.assign(rq, { yearId: ov.year.id, terms: [1, 2, 3].map((n) => ({ startsOn: f['t' + n + 's'], endsOn: f['t' + n + 'e'] })) })); return done('Term dates saved');
             case 'rename-year': await call('renameYear', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Renamed');
             case 'profile': await call('updateProfile', Object.assign(rq, { displayName: f.displayName, schoolName: f.schoolName })); return done('Profile saved');
             case 'new-grade': await call('saveGrade', Object.assign(rq, { yearId: ov.year.id, name: f.name })); return done('Grade added');

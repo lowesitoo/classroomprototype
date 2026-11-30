@@ -31,7 +31,7 @@ const API_METHODS = {
   setupWorkspace: {}, selectClass: {}, createAssessment: {}, saveResults: {}, archiveAssessment: {}, restoreAssessment: {},
   deleteDraftAssessment: {}, savePupil: {}, saveDisplaySettings: {}, saveDraft: { quiet: true },
   // M2: workspace structure, pupils and enrollment
-  getYearOverview: { read: true }, updateProfile: {}, createYear: {}, renameYear: {}, saveGrade: {}, saveClass: {}, saveSubject: {},
+  getYearOverview: { read: true }, updateProfile: {}, saveTerms: {}, createYear: {}, renameYear: {}, saveGrade: {}, saveClass: {}, saveSubject: {},
   setArchived: {}, addPupils: {}, enrollPupil: {}, movePupil: {}, leaveClass: {}, archivePupil: {},
   // M3: assessment details and the projector read model
   updateAssessment: {}, getDisplayData: { read: true },
