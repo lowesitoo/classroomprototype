@@ -196,6 +196,33 @@ function createWorkspace(db, file) {
   /** Term of a ledger row: its assessment's date, else (badges, opening XP) the day it was posted. */
   function ledgerTerm(e, dateOf, terms) { return T.termOf((e.aId && dateOf.get(e.aId)) || e.at, terms); }
 
+  // ---- pets (one per pupil per academic year; rules in engine.js PET) -------------------------
+  const SPECIES = E.PET.SPECIES.map((x) => x.id);
+  /** Species + name per pupil; pupils without a choice get a species from their id (stable). */
+  function petsOf(yearId, sids) {
+    const saved = kvGet('pets:' + yearId, {});
+    const out = {};
+    for (const sid of sids) {
+      const h = Array.from(String(sid)).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
+      const species = (saved[sid] && saved[sid].species) || SPECIES[h % SPECIES.length];
+      out[sid] = { species, name: (saved[sid] && saved[sid].name) || E.PET.SPECIES.find((x) => x.id === species).name, chosen: !!saved[sid] };
+    }
+    return out;
+  }
+  const petPeaks = (yearId) => kvGet('petPeak:' + yearId, {});
+  /** Record pets that reached a new stage (stages are kept, like appearance). Returns [{ sid, from, to }]. */
+  function updatePetPeaks(yearId, state, sids) {
+    const peaks = petPeaks(yearId);
+    const ups = [];
+    for (const sid of sids) {
+      const from = peaks[sid] || 0;
+      const to = E.petStageFor(E.petGrowth(state, sid).total);
+      if (to > from) { ups.push({ sid, from, to, name: E.PET.STAGES[to].name }); peaks[sid] = to; }
+    }
+    if (ups.length) kvSet('petPeak:' + yearId, peaks);
+    return ups;
+  }
+
   // ---- the engine's view of one academic year ----------------------------------------------
   function engineState(yearId) {
     const pupils = q(`SELECT p.* FROM pupils p JOIN enrollments e ON e.pupil_id = p.id WHERE e.year_id = ? ORDER BY e.created_at, e.rowid`).all(yearId);
@@ -232,6 +259,7 @@ function createWorkspace(db, file) {
     const baseLedger = state.ledger.length;
     const scope = assessmentId ? E.scopeFor(state, assessmentId, previousSids) : undefined;
     const batch = E.reconcile(state, Object.assign({ at: now() }, meta), scope, { newId: uuidv7 });
+    batch.petUps = updatePetPeaks(yearId, state, scope ? Array.from(scope.sids) : state.students.map((s) => s.id));
     if (decorate) decorate(batch);
     const subjectOf = new Map(state.assessments.map((a) => [a.id, a.subjectId]));
     let seq = (q('SELECT MAX(seq) AS m FROM ledger').get().m || 0);
@@ -310,6 +338,7 @@ function createWorkspace(db, file) {
       levelUps: b.levelUps.filter((l) => roster.has(l.sid)).map((l) => ({ sid: l.sid, from: l.from, to: l.to, title: l.title })),
       unlocks: b.unlocks.filter((u) => roster.has(u.sid)).map((u) => ({ sid: u.sid, item: { name: u.item.name } })),
       achievements: b.achievements.filter((x) => roster.has(x.sid)).map((x) => ({ sid: x.sid, id: x.id })),
+      petUps: (b.petUps || []).filter((x) => roster.has(x.sid)).map((x) => ({ sid: x.sid, from: x.from, to: x.to, name: x.name })),
     };
     const celebrations = [];
     for (const b of st.batches.slice().reverse()) {
@@ -335,6 +364,8 @@ function createWorkspace(db, file) {
       if (x.id === 'century' || x.id === 'first_steps' || !roster.has(x.sid)) return;
       (badgeWall[x.id] = badgeWall[x.id] || new Set()).add(x.sid);
     }));
+    const pets = petsOf(ctx.year_id, pupils.map((s) => s.id));
+    const peaks = petPeaks(ctx.year_id);
     const lastId = lastReport(ctx.year_id);
     const last = st.batches.find((b) => b.id === lastId);
     return {
@@ -348,14 +379,15 @@ function createWorkspace(db, file) {
       display: kvGet('display', DEFAULT_DISPLAY),
       pupils: pupils.map((s) => { const sum = E.studentSummary(st, s.id);
         return { id: s.id, name: s.name, displayName: s.displayName, archetype: s.archetype, skin: s.skin, hair: s.hair, hairStyle: s.hairStyle,
-          level: sum.level, appearanceLevel: sum.appearanceLevel }; }),
+          level: sum.level, appearanceLevel: sum.appearanceLevel,
+          pet: (() => { const pi = E.petInfo(st, s.id, peaks[s.id]); return { species: pets[s.id].species, name: pets[s.id].name, stage: pi.stage, accessories: pi.accessories, charm: sum.appearanceLevel >= 8 }; })() }; }),
       celebrations,
       rising: pupils.map((s) => ({ sid: s.id, moments: moments(s.id) })).filter((x) => x.moments.length).slice(0, 5),
       badgeWall: Object.entries(badgeWall).map(([id, set]) => ({ id, count: set.size })),
       excellence: pupils.filter((s) => { const v = avgRecent(s.id); return v != null && v >= 0.9; }).map((s) => s.id),
       leaders: pupils.map((s) => ({ sid: s.id, xp: recent.reduce((n, e) => (e.sid === s.id ? n + e.xp : n), 0) })).sort((a, b) => b.xp - a.xp).slice(0, 5),
       lastBatch: slim(last),
-      lastLevelUpBatch: slim(st.batches.filter((b) => b.levelUps.some((l) => roster.has(l.sid))).pop()),
+      lastLevelUpBatch: slim(st.batches.filter((b) => b.levelUps.some((l) => roster.has(l.sid)) || (b.petUps || []).some((x) => roster.has(x.sid))).pop()),
       celebratedLast: !!(last && kvGet('celebrated', {})[last.id]),
     };
   }
@@ -539,6 +571,8 @@ function createWorkspace(db, file) {
         achievements: st.achievements,
         batches: st.batches,
         peak: st.peak,
+        pets: petsOf(yearId, st.students.map((s) => s.id)),
+        petPeak: petPeaks(yearId),
         drafts: kvGet('drafts', {}),
         display: kvGet('display', DEFAULT_DISPLAY),
         celebrated: kvGet('celebrated', {}),
@@ -915,6 +949,65 @@ function createWorkspace(db, file) {
 
     // ---- M2: pupils and enrollment -----------------------------------------------------------
     /** Everything the Classes & Pupils screen needs for one year. */
+    /** Choose a pupil's pet species and name for this year (teacher action, any time). */
+    savePet(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'savePet', () => {
+        const y = activeYear(args.yearId);
+        need(q('SELECT 1 FROM enrollments WHERE year_id = ? AND pupil_id = ?').get(y.id, args.pupilId), 'Pupil is not in this academic year');
+        need(SPECIES.includes(args.species), 'Unknown pet');
+        const name = optText(args.name, 'Pet name', 30) || E.PET.SPECIES.find((x) => x.id === args.species).name;
+        const pets = kvGet('pets:' + y.id, {});
+        pets[args.pupilId] = { species: args.species, name };
+        kvSet('pets:' + y.id, pets);
+        audit('pet_saved', y.id, { pupil: args.pupilId, species: args.species, name });
+        return { ok: true };
+      });
+    },
+
+    /** Buy a pet treat or accessory with the pupil's gold. Price and effect come from the engine. */
+    buyPetItem(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'buyPetItem', () => {
+        const y = activeYear(args.yearId);
+        const item = E.shopItem(args.itemId);
+        need(item, 'Unknown shop item');
+        need(q('SELECT 1 FROM enrollments WHERE year_id = ? AND pupil_id = ? AND ended_at IS NULL').get(y.id, args.pupilId), 'Pupil is not in a class this year');
+        const st = engineState(y.id);
+        const gold = E.totals(st, args.pupilId).gold;
+        if (item.kind === 'accessory') need(!E.petPurchases(st, args.pupilId).some((x) => x.itemId === item.id), `Already has the ${item.name}`);
+        need(gold >= item.price, `Not enough gold: ${item.name} costs ${item.price}, and there are ${gold}`);
+        const id = uuidv7(), at = now();
+        const key = `shop:${item.id}:${id}`;
+        const seq = (q('SELECT MAX(seq) AS m FROM ledger').get().m || 0) + 1;
+        q(`INSERT INTO ledger (id, seq, year_id, subject_id, key, batch, kind, pupil_id, assessment_id, xp, gold, label, detail, request_id, origin, at)
+          VALUES (?, ?, ?, NULL, ?, ?, 'purchase', ?, NULL, 0, ?, ?, ?, ?, 'engine', ?)`)
+          .run(id, seq, y.id, key, 'shop-' + id, args.pupilId, -item.price, 'Pet shop: ' + item.name, `Spent ${item.price} gold`, requestId, at);
+        st.ledger.push({ id, key, sid: args.pupilId, xp: 0, gold: -item.price, at, kind: 'purchase' });
+        const petUps = updatePetPeaks(y.id, st, [args.pupilId]);
+        audit('pet_item_bought', y.id, { pupil: args.pupilId, item: item.id, price: item.price });
+        return { ok: true, ledgerId: id, gold: gold - item.price, petUps };
+      });
+    },
+
+    /** Undo a purchase: gold comes back as a new ledger row (the ledger is never edited). */
+    refundPetItem(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'refundPetItem', () => {
+        const row = q("SELECT * FROM ledger WHERE id = ? AND kind = 'purchase'").get(args.ledgerId);
+        need(row, 'Purchase not found');
+        const y = activeYear(row.year_id);
+        need(!q('SELECT 1 FROM ledger WHERE key = ?').get('refund:' + row.key), 'This purchase was already undone');
+        const id = uuidv7();
+        const seq = (q('SELECT MAX(seq) AS m FROM ledger').get().m || 0) + 1;
+        q(`INSERT INTO ledger (id, seq, year_id, subject_id, key, batch, kind, pupil_id, assessment_id, xp, gold, label, detail, request_id, origin, at)
+          VALUES (?, ?, ?, NULL, ?, ?, 'refund', ?, NULL, 0, ?, ?, ?, ?, 'engine', ?)`)
+          .run(id, seq, y.id, 'refund:' + row.key, 'shop-' + id, row.pupil_id, -row.gold, row.label + ' (undone)', `Gold returned: ${-row.gold}`, requestId, now());
+        audit('pet_item_refunded', y.id, { pupil: row.pupil_id, key: row.key });
+        return { ok: true };
+      });
+    },
+
     /** Set the three term dates of a year (DepEd defaults until saved). Rewards never change. */
     saveTerms(args) {
       const requestId = requestIdOf(args);

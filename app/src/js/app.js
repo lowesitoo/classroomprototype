@@ -70,6 +70,14 @@
     return mode === 'short' ? s.displayName : s.name;
   }
   function charOf(s, size, extra) { return A.character(s, summary(s.id).appearanceLevel, Object.assign({ size }, extra || {})); }
+  // ---- pets (engine.js PET; one pet per pupil per year) ----
+  function petOf(sid) {
+    const p = (state.pets || {})[sid] || { species: 'dragon', name: 'Pet' };
+    const info = E.petInfo(state, sid, (state.petPeak || {})[sid]);
+    return Object.assign({}, p, { stage: info.stage, accessories: info.accessories, charm: summary(sid).appearanceLevel >= 8, info });
+  }
+  const PET_STAGE_NAMES = E.PET.STAGES.map((x) => x.name);
+
   /** "Aura upgraded" when a level-up crosses into a new aura tier (art.js auraTier). */
   function auraUp(from, to) {
     const a = A.auraTier(to);
@@ -772,6 +780,12 @@
               <div><strong>${esc(s.name)}</strong><div class="muted small">${esc(l.title)}</div>${un.map((u) => `<span class="tag ${u.item.major ? 'tag-violet' : 'tag-gold'}">✦ ${esc(u.item.name)}</span>`).join(' ')}
               ${auraUp(l.from, l.to) ? `<span class="tag tag-aura">✨ Aura upgraded: ${esc(auraUp(l.from, l.to))}</span>` : ''}</div></div>`;
           }).join('')}</div>` : '<p class="muted">No level changes in this save.</p>'}
+          ${(batch.petUps || []).length ? `<h4>🐾 Pets that grew</h4><div class="levelups">${batch.petUps.map((x) => {
+            const ps = student(x.sid); if (!ps) return '';
+            const pt = petOf(x.sid);
+            return `<div class="levelup-card"><div class="lu-art"><div class="lu-before">${A.pet(Object.assign({}, pt, { stage: x.from }), { size: 64 })}<span>${esc(PET_STAGE_NAMES[x.from])}</span></div><span class="lu-arrow">➜</span><div class="lu-after">${A.pet(Object.assign({}, pt, { stage: x.to }), { size: 92 })}<span>${esc(PET_STAGE_NAMES[x.to])}</span></div></div>
+              <div><strong>${esc(ps.name)}</strong><div class="muted small">${esc(pt.name)} grew into a ${esc(x.name)}</div></div></div>`;
+          }).join('')}</div>` : ''}
           ${batch.levelDowns.length ? `<p class="muted small">Lowered by correction: ${batch.levelDowns.map((l) => `${esc(student(l.sid).name)} (Lv ${l.from}→${l.to})`).join(', ')}. Earned appearances are kept.</p>` : ''}
         </section>
         <section class="card">
@@ -927,7 +941,7 @@
           const ids = E.ACHIEVEMENTS.filter((x) => owned[x.id]).map((x) => x.id);
           return `<a class="hero-card stage-${sm.stage}" href="#/heroes/${s.id}">
             <div class="hc-top">${A.levelShield(sm.level, 34)}<span class="hc-gold">${A.coin(16)} ${fmt(sm.gold)}</span></div>
-            <div class="hc-art">${charOf(s, 150)}</div>
+            <div class="hc-art">${charOf(s, 150)}${(() => { const pt = petOf(s.id); return `<span class="hc-pet" title="${esc(pt.name)} · ${esc(pt.info.stageName)}">${A.pet(pt, { size: 58 })}</span>`; })()}</div>
             <div class="hc-name">${esc(s.name)}</div>
             <div class="hc-title">${esc(sm.title)} · ${A.ARCH[s.archetype].name}</div>
             ${xpBar(sm, { compact: true })}
@@ -937,6 +951,48 @@
         }).join('')}
       </section>
       ${detail ? this.detail(detail) : ''}`;
+    },
+
+    /** The pupil's pet: growth, how it grows, the gold shop and purchases (teacher operates it). */
+    petPanel(s, sm) {
+      const pt = petOf(s.id);
+      const pi = pt.info;
+      const R = E.PET.SNACKS;
+      const locked = yearLocked();
+      const bought = E.petPurchases(state, s.id);
+      const rows = [
+        ['Score 95% or more', R.top, pi.counts.top], ['Score 85–94%', R.great, pi.counts.great], ['Score 75–84% (passing)', R.pass, pi.counts.pass],
+        ['Improved on a comparable quiz', R.improve, pi.counts.improve], ['Make-up completed', R.makeup, pi.counts.makeup], ['Activity completed', R.activity, pi.counts.activity],
+        ['Star Snack treats', E.shopItem('treat').growth, pi.counts.treat],
+      ];
+      return `<section class="pet-panel" id="pet-panel">
+        <div class="pet-head">
+          <div class="pet-art">${A.pet(pt, { size: 132 })}</div>
+          <div class="pet-info">
+            <h3>🐾 ${esc(pt.name)} <span class="muted small">${esc(E.PET.SPECIES.find((x) => x.id === pt.species).name)} · ${esc(pi.stageName)}</span></h3>
+            <div class="pet-stages">${PET_STAGE_NAMES.map((n, i) => `<span class="${i <= pi.stage ? 'on' : ''} ${i === pi.stage ? 'here' : ''}">${esc(n)}</span>`).join('<i>›</i>')}</div>
+            <div class="xpbar pet-bar" role="progressbar" aria-valuenow="${pi.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Pet growth"><div class="xpbar-fill" style="width:${pi.pct}%"></div>
+              <span class="xpbar-label">${pi.next ? `${fmt(pi.growth)} snacks · ${fmt(pi.next.toGo)} more to ${esc(pi.next.name)}` : `${fmt(pi.growth)} snacks · fully grown!`}</span></div>
+            <form class="row pet-form" id="pet-form">
+              <label class="field"><span class="muted small">Pet</span><select name="species" ${locked ? 'disabled' : ''}>${E.PET.SPECIES.map((x) => `<option value="${x.id}" ${x.id === pt.species ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+              <label class="field grow"><span class="muted small">Name</span><input name="name" maxlength="30" value="${esc(pt.name)}" ${locked ? 'disabled' : ''}></label>
+              <button class="btn btn-ghost btn-sm" type="submit" ${locked ? 'disabled' : ''}>Save</button>
+            </form>
+          </div>
+        </div>
+        <details class="pet-rules"><summary>How ${esc(pt.name)} grows <span class="tag-private">Teacher view</span></summary>
+          <table class="table compact"><tbody>${rows.map(([what, n, c]) => `<tr><td>${what}</td><td class="r">+${n} each</td><td class="r muted">${fmt(c)}×</td></tr>`).join('')}</tbody></table>
+          <p class="muted small">Snacks come from saved results, so a corrected score corrects them. A stage, once reached, is kept.</p></details>
+        <h4 class="pet-shop-h">${A.coin(16)} Pet shop <span class="muted small">${fmt(sm.gold)} gold to spend</span></h4>
+        <div class="pet-shop">${E.PET.SHOP.map((it) => {
+          const owned = it.kind === 'accessory' && pi.accessories.includes(it.id);
+          const can = !locked && !owned && sm.gold >= it.price;
+          return `<button type="button" class="shop-item ${owned ? 'owned' : ''}" data-buy="${it.id}" ${can ? '' : 'disabled'} title="${esc(it.desc || it.name)}">
+            <span class="shop-art">${A.pet({ species: pt.species, stage: Math.max(2, pi.stage), accessories: it.kind === 'accessory' ? [it.id] : [] }, { size: 44 })}</span>
+            <strong>${esc(it.name)}</strong><span>${owned ? 'Owned' : `${A.coin(13)} ${it.price}`}</span></button>`;
+        }).join('')}</div>
+        ${bought.length ? `<p class="muted small pet-bought">Bought: ${bought.slice(-6).reverse().map((b) => `${esc(E.shopItem(b.itemId).name)} <button type="button" class="link-btn" data-refund="${esc(b.id)}" ${locked ? 'disabled' : ''}>undo</button>`).join(' · ')}</p>` : ''}
+      </section>`;
     },
 
     detail(s) {
@@ -958,6 +1014,7 @@
               <select id="arch-select">${Object.entries(A.ARCH).map(([k, v]) => `<option value="${k}" ${k === s.archetype ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
           </div>
           <div class="m-body">
+            ${this.petPanel(s, sm)}
             ${subjectBreakdown(s.id, sm.xp)}
             ${termBreakdown(s.id)}
             <h3>Evolution</h3>
@@ -988,6 +1045,23 @@
         const onKey = (ev) => { if (ev.key === 'Escape') location.hash = '#/heroes'; };
         document.addEventListener('keydown', onKey);
         cleanups.push(() => document.removeEventListener('keydown', onKey));
+        const afterPet = (r, msg) => reloadFromHost().then(() => { render({ keepScroll: true }); toast(msg); });
+        const pf = $('#pet-form');
+        if (pf) pf.addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          call('savePet', { requestId: newRequestId(), yearId: state.context.yearId, pupilId: route.arg, species: pf.elements.species.value, name: pf.elements.name.value.trim() })
+            .then((r) => afterPet(r, 'Pet saved')).catch(() => {});
+        });
+        $$('[data-buy]').forEach((b) => b.addEventListener('click', () => {
+          b.disabled = true;
+          call('buyPetItem', { requestId: newRequestId(), yearId: state.context.yearId, pupilId: route.arg, itemId: b.dataset.buy })
+            .then((r) => afterPet(r, r.petUps && r.petUps.length ? `🎉 The pet grew into a ${r.petUps[0].name}!` : 'Bought!'))
+            .catch(() => { b.disabled = false; });
+        }));
+        $$('[data-refund]').forEach((b) => b.addEventListener('click', () => {
+          b.disabled = true;
+          call('refundPetItem', { requestId: newRequestId(), ledgerId: b.dataset.refund }).then((r) => afterPet(r, 'Purchase undone; gold returned')).catch(() => { b.disabled = false; });
+        }));
         $('#arch-select').addEventListener('change', (ev) => {
           student(route.arg).archetype = ev.target.value;
           call('savePupil', { requestId: newRequestId(), pupil: { id: route.arg, archetype: ev.target.value } })
@@ -1039,7 +1113,7 @@
             ${celebrations.length ? `<div class="spot-stage">${celebrations.map((c, i) => {
               const s = pupil(c.sid);
               return `<div class="spot-slide ${i === 0 ? 'on' : ''}">
-                <div class="spot-art">${A.character(s, c.to, { size: 290 })}</div>
+                <div class="spot-art">${A.character(s, c.to, { size: 290 })}${s.pet ? `<span class="spot-pet">${A.pet(s.pet, { size: 110 })}</span>` : ''}</div>
                 <div class="spot-text"><div class="spot-name">${esc(nm(s)) || 'A hero'}</div>
                 <div class="spot-level">${A.levelShield(c.to, 54)} Level ${c.to}</div><div class="spot-title">${esc(c.title)}</div>
                 ${c.unlock ? `<div class="spot-unlock">✦ New look: ${esc(c.unlock)}</div>` : ''}
@@ -1073,7 +1147,7 @@
         </main>
 
         <footer class="d-party" aria-label="Our guild">
-          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 72)}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
+          ${dd.pupils.slice().sort((a, b) => a.name.localeCompare(b.name)).map((s) => `<div class="d-member">${art(s, 72)}${s.pet ? `<span class="d-mpet">${A.pet(s.pet, { size: 34 })}</span>` : ''}<span class="d-mlvl">Lv ${s.level}</span><span class="d-mname">${esc(nm(s))}</span></div>`).join('')}
         </footer>
 
         <div class="d-controls" role="toolbar" aria-label="Teacher display controls">
@@ -1117,7 +1191,7 @@
       }
 
       const last = dd.lastBatch;
-      if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length)) {
+      if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length || (last.petUps || []).length)) {
         dd.celebratedLast = true;
         call('saveDisplaySettings', { celebratedReportId: last.id }).catch(() => {});
         setTimeout(() => this.celebrate(false), 400);
@@ -1141,6 +1215,13 @@
           <div class="cele-sub">reached Level ${l.to} · ${esc(l.title)}</div>${u ? `<div class="cele-unlock">✦ New look: ${esc(u.item.name)}</div>` : ''}
           ${auraUp(l.from, l.to) ? `<div class="cele-unlock cele-aura">✨ Aura upgraded: ${esc(auraUp(l.from, l.to))}</div>` : ''}</div>`;
       });
+      for (const x of (last.petUps || [])) {
+        const s = pupil(x.sid);
+        if (!s || !s.pet) continue;
+        cards.push(`<div class="cele-card"><div class="cele-burst" aria-hidden="true"></div>${A.pet(Object.assign({}, s.pet, { stage: x.to }), { size: 260 })}
+          <div class="cele-kicker">Pet evolved!</div><div class="cele-name">${esc(s.pet.name)}</div>
+          <div class="cele-sub">${esc(nm(s)) ? esc(nm(s)) + "'s pet" : 'A pet'} grew into a ${esc(x.name)}</div></div>`);
+      }
       const shownBadges = last.achievements.filter((x) => x.id !== 'century' && x.id !== 'first_steps' && ACH[x.id]);
       if (shownBadges.length) {
         const ids = Array.from(new Set(shownBadges.map((x) => x.id)));

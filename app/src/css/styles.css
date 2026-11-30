@@ -285,7 +285,7 @@ tr.is-muted .score-in { background: #f4f0e6; }
 .hero-card:hover { transform: translateY(-3px); box-shadow: 0 14px 28px -12px rgba(59, 42, 133, .35); }
 .hc-top { display: flex; justify-content: space-between; align-items: center; }
 .hc-gold { display: inline-flex; gap: 4px; align-items: center; font-weight: 800; color: #8a6200; font-size: 13px; }
-.hc-art { display: grid; place-items: end center; height: 192px; margin: -6px -14px 0; border-radius: 14px; background: radial-gradient(ellipse at 50% 90%, #efe6ff 0, transparent 70%); }
+.hc-art { position: relative; display: grid; place-items: end center; height: 192px; margin: -6px -14px 0; border-radius: 14px; background: radial-gradient(ellipse at 50% 90%, #efe6ff 0, transparent 70%); }
 .stage-2 .hc-art { background: radial-gradient(ellipse at 50% 90%, #e2d6ff 0, transparent 70%); }
 .stage-3 .hc-art { background: radial-gradient(ellipse at 50% 85%, #fff0c2 0, #efe6ff 45%, transparent 75%); }
 .stage-4 { border-color: #f0d27a; background: linear-gradient(180deg, #fff9e6, #fffdf8 50%); }
@@ -655,3 +655,34 @@ body.mode-display :is(.d-party, .d-list, .d-lb-list, .d-excel-row) :is(.cq-pulse
 .spot-aura, .cele-aura { background: linear-gradient(90deg, rgba(255, 231, 168, .22), rgba(243, 212, 255, .22)); }
 /* While a celebration covers the projector, the panels behind it stay still. */
 body.mode-display:has(.cele) :is(.d-grid, .d-party) :is(.cq-pulse, .cq-bob, .cq-tw, .cq-spin, .cq-ring, .cq-flicker, .cq-rise) { animation-play-state: paused; }
+/* Pets */
+.cq-wobble { animation: cqWobble 2.8s ease-in-out infinite; transform-origin: 40px 74px; }
+@keyframes cqWobble { 0%, 70%, 100% { transform: rotate(0); } 78% { transform: rotate(-6deg); } 86% { transform: rotate(6deg); } 94% { transform: rotate(-3deg); } }
+.cq-pet { flex: none; }
+.cq-pet.is-mythic { filter: drop-shadow(0 0 5px rgba(245, 197, 66, .7)); }
+body:not(.mode-display) .cq-wobble { animation-play-state: paused; }
+body:not(.mode-display) :is(.hero-card:hover, .modal, .person:hover) .cq-wobble { animation-play-state: running; }
+
+.hc-pet { position: absolute; right: 16px; bottom: 0; }
+.pet-panel { border: 1.5px solid var(--line); border-radius: 16px; padding: 14px 16px; margin-bottom: 18px; background: linear-gradient(180deg, #fffaf0, #fff); }
+.pet-head { display: flex; gap: 16px; align-items: center; }
+.pet-info { flex: 1; min-width: 0; }
+.pet-info h3 { margin: 0 0 6px; }
+.pet-stages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; font-weight: 800; color: var(--muted); margin-bottom: 8px; }
+.pet-stages span.on { color: var(--royal); }
+.pet-stages span.here { background: var(--gold); color: #3b2a85; border-radius: 999px; padding: 1px 8px; }
+.pet-stages i { font-style: normal; opacity: .5; }
+.pet-form { margin-top: 8px; align-items: flex-end; gap: 8px; }
+.pet-rules { margin: 10px 0; }
+.pet-rules summary { cursor: pointer; font-weight: 800; color: var(--royal); }
+.pet-shop-h { display: flex; align-items: center; gap: 6px; margin: 12px 0 8px; }
+.pet-shop { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.shop-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font: 700 12.5px var(--font-body); color: var(--royal); cursor: pointer; }
+.shop-item:hover:not(:disabled) { border-color: var(--royal); transform: translateY(-1px); }
+.shop-item:disabled { cursor: not-allowed; opacity: .55; }
+.shop-item.owned { opacity: 1; background: var(--violet-soft); }
+.shop-item span { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
+.spot-art { position: relative; }
+.spot-pet { position: absolute; right: -36px; bottom: 6px; }
+.d-member { position: relative; }
+.d-mpet { position: absolute; left: 50%; margin-left: 12px; top: 46px; }

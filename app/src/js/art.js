@@ -166,17 +166,102 @@
     return spots.slice(0, n).map(([x, y], i) => `<g class="cq-rise cq-r${i % 5}" opacity=".95">${mote(c.mote, x, y, 3.6 + (i % 3) * 0.9, cols[i % 2])}</g>`).join('');
   }
 
-  function companion(arch, c) {
-    return `<g class="cq-bob">
-      <ellipse cx="18" cy="134" rx="12" ry="10" fill="${c.pop}" stroke="${c.dark}" stroke-width="1.5"/>
-      <path d="M8 128 Q4 118 12 124 M28 128 Q32 118 24 124" stroke="${c.dark}" stroke-width="2" fill="${c.pop}"/>
-      <circle cx="14" cy="133" r="1.8" fill="#2b2140"/><circle cx="22" cy="133" r="1.8" fill="#2b2140"/>
-      <ellipse cx="14" cy="128" rx="3" ry="1.6" fill="#fff" opacity=".6"/></g>`;
+  // ---- Pets -------------------------------------------------------------------
+  // Six original species, drawn at five growth stages (Engine.PET.STAGES):
+  // 0 egg · 1 hatchling (shell cap) · 2 buddy · 3 hero pet (star mark, bigger wings/tail) · 4 mythic (golden glow).
+  const PETS = {
+    dragon:  { body: '#5cc98a', dark: '#2f8a5a', belly: '#d9f7c4', spot: '#ffd166' },
+    fox:     { body: '#ff9a4d', dark: '#c8612a', belly: '#fff4e6', spot: '#fff4e6' },
+    owl:     { body: '#9b7be0', dark: '#5f45a8', belly: '#efe6ff', spot: '#ffd166' },
+    turtle:  { body: '#7ed0b5', dark: '#3f8f78', belly: '#eafff6', spot: '#c8894d' },
+    bunny:   { body: '#f6eef8', dark: '#c9a6d6', belly: '#ffffff', spot: '#ff9ac2' },
+    axolotl: { body: '#ffa6c9', dark: '#d9578d', belly: '#ffe3ef', spot: '#ff6fa8' },
+  };
+  function petExtrasBack(sp, c, st) {
+    const big = st >= 3;
+    switch (sp) {
+      case 'dragon': return `<path d="M22 46 Q6 30 10 ${big ? 18 : 26} Q18 34 26 38 Z M58 46 Q74 30 70 ${big ? 18 : 26} Q62 34 54 38 Z" fill="${c.dark}" opacity=".9"/>`;
+      case 'fox': return `<path d="M54 60 Q76 ${big ? 40 : 50} 70 ${big ? 24 : 34} Q64 48 52 54 Z" fill="${c.body}" stroke="${c.dark}" stroke-width="1.5"/><path d="M70 ${big ? 24 : 34} Q72 ${big ? 32 : 40} 66 ${big ? 36 : 44}" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/>`;
+      case 'owl': return `<path d="M20 44 Q8 54 16 ${big ? 70 : 64} Q22 58 26 50 Z M60 44 Q72 54 64 ${big ? 70 : 64} Q58 58 54 50 Z" fill="${c.dark}"/>`;
+      case 'turtle': return `<ellipse cx="40" cy="50" rx="${big ? 26 : 23}" ry="${big ? 20 : 18}" fill="${c.spot}" stroke="#8a5a2b" stroke-width="2"/><path d="M28 44 L40 38 L52 44 L50 56 L30 56 Z" fill="none" stroke="#8a5a2b" stroke-width="1.6" opacity=".7"/>`;
+      case 'axolotl': return [-1, 1].map((d) => [0, 1, 2].map((k) => `<path d="M${40 + d * 15} ${30 + k * 6} q${d * 12} -6 ${d * 16} -2" stroke="${c.dark}" stroke-width="3.2" fill="none" stroke-linecap="round"/>`).join('')).join('');
+    }
+    return '';
+  }
+  function petExtrasHead(sp, c) {
+    switch (sp) {
+      case 'dragon': return `<path d="M29 22 L26 10 L34 19 Z M51 22 L54 10 L46 19 Z" fill="${c.spot}"/>`;
+      case 'fox': return `<path d="M24 26 L22 8 L36 20 Z M56 26 L58 8 L44 20 Z" fill="${c.body}" stroke="${c.dark}" stroke-width="1.5"/><path d="M25 22 L24 13 L31 19 Z M55 22 L56 13 L49 19 Z" fill="#3b2a35"/>`;
+      case 'owl': return `<path d="M24 24 L22 12 L32 20 Z M56 24 L58 12 L48 20 Z" fill="${c.dark}"/>`;
+      case 'bunny': return `<ellipse cx="31" cy="8" rx="5" ry="15" fill="${c.body}" stroke="${c.dark}" stroke-width="1.5" transform="rotate(-10 31 8)"/><ellipse cx="49" cy="8" rx="5" ry="15" fill="${c.body}" stroke="${c.dark}" stroke-width="1.5" transform="rotate(10 49 8)"/><ellipse cx="31" cy="9" rx="2.2" ry="10" fill="${c.spot}" transform="rotate(-10 31 9)"/><ellipse cx="49" cy="9" rx="2.2" ry="10" fill="${c.spot}" transform="rotate(10 49 9)"/>`;
+    }
+    return '';
+  }
+  function petAccessory(id, c) {
+    switch (id) {
+      case 'cape': return '';
+      case 'bow': return `<path d="M50 20 l-7 -5 v10 z M50 20 l7 -5 v10 z" fill="#ff5d8f"/><circle cx="50" cy="20" r="2.6" fill="#ff2f6d"/>`;
+      case 'scarf': return `<path d="M24 50 Q40 58 56 50 L56 55 Q40 63 24 55 Z" fill="#ff5d5d"/><path d="M50 55 l5 10 l-7 -2 z" fill="#ff5d5d"/>`;
+      case 'hat': return `<path d="M32 18 L40 0 L48 18 Z" fill="#5cc8ff" stroke="#fff" stroke-width="1"/><circle cx="40" cy="1" r="3" fill="#ffd166"/><path d="M35 12 h10" stroke="#ffd166" stroke-width="2"/>`;
+      case 'shades': return `<rect x="26" y="31" width="12" height="7" rx="3" fill="#1d1640"/><rect x="42" y="31" width="12" height="7" rx="3" fill="#1d1640"/><path d="M38 33 h4" stroke="#1d1640" stroke-width="2"/><path d="M28 33 l3 -1" stroke="#fff" stroke-width="1.2" opacity=".7"/>`;
+    }
+    return '';
+  }
+  /**
+   * pet({ species, stage, accessories: [ids], charm }, { size, title })
+   * charm: the hero's Level 8 unlock (a glowing charm on the pet).
+   */
+  function pet(p, opts) {
+    opts = opts || {};
+    const sp = PETS[p.species] ? p.species : 'dragon';
+    const c = PETS[sp];
+    const st = Math.max(0, Math.min(4, p.stage || 0));
+    const acc = new Set(p.accessories || []);
+    const id = 'pt' + (++uid);
+    const size = opts.size || 80;
+    const parts = [`<defs><radialGradient id="${id}m"><stop offset="0" stop-color="#fff3a8"/><stop offset=".6" stop-color="${GOLD}" stop-opacity=".55"/><stop offset="1" stop-color="${GOLD}" stop-opacity="0"/></radialGradient></defs>`];
+    parts.push('<ellipse cx="40" cy="76" rx="20" ry="3.5" fill="#000" opacity=".16"/>');
+    if (st === 0) {
+      parts.push(`<g class="cq-wobble"><ellipse cx="40" cy="48" rx="21" ry="27" fill="${c.belly}" stroke="${c.dark}" stroke-width="2"/>
+        <circle cx="31" cy="40" r="5" fill="${c.body}"/><circle cx="49" cy="52" r="6.5" fill="${c.body}"/><circle cx="36" cy="64" r="4" fill="${c.body}"/><circle cx="50" cy="34" r="3" fill="${c.spot}"/>
+        <ellipse cx="32" cy="32" rx="4" ry="7" fill="#fff" opacity=".55" transform="rotate(20 32 32)"/></g>`);
+    } else {
+      if (st === 4) parts.push(`<circle class="cq-pulse" cx="40" cy="44" r="38" fill="url(#${id}m)" style="transform-origin:40px 44px"/>`);
+      const scale = [0, 0.78, 0.9, 1, 1.04][st];
+      parts.push(`<g transform="translate(40 76) scale(${scale}) translate(-40 -76)"><g class="cq-bob">`);
+      if (acc.has('cape')) parts.push(`<path d="M24 46 Q40 40 56 46 L62 74 Q40 80 18 74 Z" fill="#7b4fd6"/>`);
+      parts.push(petExtrasBack(sp, c, st));
+      // feet + body
+      parts.push(`<ellipse cx="31" cy="73" rx="7" ry="4" fill="${c.dark}"/><ellipse cx="49" cy="73" rx="7" ry="4" fill="${c.dark}"/>
+        <ellipse cx="40" cy="55" rx="20" ry="19" fill="${c.body}" stroke="${c.dark}" stroke-width="1.5"/>
+        <ellipse cx="40" cy="60" rx="12" ry="11" fill="${c.belly}"/>`);
+      parts.push(petExtrasHead(sp, c));
+      // head
+      parts.push(`<circle cx="40" cy="33" r="17" fill="${c.body}" stroke="${c.dark}" stroke-width="1.5"/>`);
+      if (sp === 'fox' || sp === 'owl') parts.push(`<ellipse cx="40" cy="39" rx="${sp === 'owl' ? 12 : 9}" ry="7" fill="${c.belly}"/>`);
+      parts.push(`<ellipse cx="33" cy="33" rx="3.6" ry="4.4" fill="#2b2140"/><ellipse cx="47" cy="33" rx="3.6" ry="4.4" fill="#2b2140"/>
+        <circle cx="34.2" cy="31.4" r="1.4" fill="#fff"/><circle cx="48.2" cy="31.4" r="1.4" fill="#fff"/>
+        <ellipse cx="28" cy="39" rx="3" ry="1.8" fill="#ff7a8a" opacity=".45"/><ellipse cx="52" cy="39" rx="3" ry="1.8" fill="#ff7a8a" opacity=".45"/>`);
+      parts.push(sp === 'owl' ? '<path d="M37 37 L43 37 L40 42 Z" fill="#ffb347"/>' : '<path d="M37 40 Q40 43 43 40" stroke="#2b2140" stroke-width="1.6" fill="none" stroke-linecap="round"/>');
+      if (st === 1) parts.push(`<path d="M24 24 L28 16 L32 22 L36 14 L40 21 L44 14 L48 22 L52 16 L56 24 Q40 18 24 24 Z" fill="${c.belly}" stroke="${c.dark}" stroke-width="1.2"/>`);
+      if (st >= 3) parts.push(star(40, 58, 4.5, st === 4 ? GOLD : c.spot));
+      if (acc.has('scarf')) parts.push(petAccessory('scarf', c));
+      if (acc.has('shades')) parts.push(petAccessory('shades', c));
+      if (acc.has('bow')) parts.push(petAccessory('bow', c));
+      if (acc.has('hat')) parts.push(petAccessory('hat', c));
+      if (st === 4 && !acc.has('hat')) parts.push(`<ellipse cx="40" cy="12" rx="11" ry="3" fill="none" stroke="${GOLD}" stroke-width="2.4"/>`);
+      if (p.charm) parts.push(`<circle cx="40" cy="51" r="3.2" fill="#7ff3ff" stroke="#fff" stroke-width="1.2" class="cq-tw"/>`);
+      parts.push('</g></g>');
+      if (st >= 3) parts.push(sparkle(10, 22, 4, 'cq-tw') + sparkle(70, 30, 3.5, 'cq-tw cq-d2'));
+    }
+    const label = opts.title || `${p.name || 'Pet'}, ${['egg', 'hatchling', 'buddy', 'hero pet', 'mythic pet'][st]}`;
+    return `<svg class="cq-pet ${st === 4 ? 'is-mythic' : ''}" viewBox="0 0 80 80" width="${size}" height="${size}" role="img" aria-label="${label.replace(/"/g, '&quot;')}">${parts.join('')}</svg>`;
   }
 
   /**
    * character({archetype, skin, hair, hairStyle}, level, {size, locked, title})
-   * Layers by level: 2 scarf · 3 cape · 4 trim · 5 armor+gear · 6 pauldrons · 7 aura flames · 8 companion · 9 sparkles · 10 crown+wings.
+   * Layers by level: 2 scarf · 3 cape · 4 trim · 5 armor+gear · 6 pauldrons · 7 aura flames · 9 sparkles · 10 crown+wings.
+   * (Level 8 is the Pet Charm, drawn on the pupil's pet by pet().)
    * The aura (auraTier) grows at every evolution stage; opts.aura === false leaves it out.
    */
   function character(s, level, opts) {
@@ -229,7 +314,6 @@
     }
     parts.push(gear(s.archetype, c, level, skin));
     parts.push('</g>');
-    if (L(8)) parts.push(companion(s.archetype, c));
     if (withAura) parts.push(auraFront(c, level, rich));
     if (L(9)) parts.push(sparkle(18, 46, 6, 'cq-tw') + sparkle(104, 28, 5, 'cq-tw cq-d2') + sparkle(100, 96, 4, 'cq-tw cq-d3') + sparkle(14, 96, 4, 'cq-tw cq-d1'));
 
@@ -265,5 +349,5 @@
       <text x="17" y="20" text-anchor="middle" dominant-baseline="central" font-family="Fredoka, Nunito, sans-serif" font-weight="700" font-size="${level >= 10 ? 13 : 15}" fill="${legend ? '#3b2f7a' : '#fff'}">${level}</text></svg>`;
   }
 
-  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, character, coin, xpGem, badge, levelShield, star };
+  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, character, pet, PETS, coin, xpGem, badge, levelShield, star };
 })(window);
