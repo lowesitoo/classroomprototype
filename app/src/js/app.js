@@ -1412,7 +1412,7 @@
           else if (h.crit) say(`💥 ${nm(h.sid)}: CRITICAL HIT!`, 'crit');
           else say(`${nm(h.sid)} attacks!`);
           heroEl.classList.add('attacking');
-          h.skills.forEach((k, i) => { const hc = center(heroEl); const tag = spawn(`<b>${esc(k)}</b>`, hc.x, hc.y - size * 0.7 - i * 22, 'r-skilltag'); setTimeout(() => tag.remove(), 1400); });
+          h.skills.forEach((k, i) => { const hc = center(heroEl); const tag = spawn(`<b>${esc(k)}</b>`, hc.x, Math.max(18 + i * 26, hc.y - size * 0.7 - i * 22), 'r-skilltag'); setTimeout(() => tag.remove(), 1400); });
           const from = center(heroEl), to = center(bossEl());
           if (MELEE.has(arch)) {
             // Charge in, strike, come back.

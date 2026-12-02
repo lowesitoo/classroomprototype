@@ -89,7 +89,9 @@ test('tour', { timeout: 300000 }, async () => {
   let k = 0;
   for (const d of days) for (const s of sub) {
     k++;
-    const a = await ev(`window.cq.call('createAssessment', { requestId: '${rq()}', subjectId: '${s.id}', title: '${s.name} Quiz ${k}', category: 'Quiz', kind: 'score', max: 20, date: '${d}' }).then((r) => r.id)`);
+    const di = days.indexOf(d);
+    const type = ['Written Work', 'Summative Test 1', 'Performance Task', 'Written Work', 'Summative Test 2'][di];
+    const a = await ev(`window.cq.call('createAssessment', { requestId: '${rq()}', subjectId: '${s.id}', title: '${s.name} ${type} ${k}', category: '${type}', kind: 'score', max: 20, date: '${d}' }).then((r) => r.id)`);
     const res = {};
     sids.forEach((sid, i) => { res[sid] = { status: 'present', score: Math.max(6, Math.min(20, 10 + ((i * 7 + k * 5) % 11))) }; });
     await ev(`window.cq.call('saveResults', { requestId: '${rq()}', assessmentId: '${a}', results: ${JSON.stringify(res)} })`);
@@ -117,12 +119,23 @@ test('tour', { timeout: 300000 }, async () => {
   await snap('30-pet-shop', ['.pet-shop', '.pet-bought'], '.pet-shop');
 
   // 4. Classroom display (projector window)
+  await go('#/dashboard', `!!document.querySelector('.boss-card')`);
+  await snap('34-boss-card', '.boss-card', '.boss-card');
+  await go('#/grades', `!!document.querySelector('.grades-table')`);
+  await snap('33-class-record', '.grades-table');
   await go('#/dashboard', `!!document.querySelector('a[href="#/display"]')`);
   await ev(`document.querySelector('a[href="#/display"]').click(), 1`);
   const disp = await app.page('window=display');
   await disp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: SCALE, mobile: false });
   await H.waitFor(() => disp.eval(`!!document.querySelector('.display')`), 'display');
-  await H.sleep(800); await disp.key('Escape'); await H.sleep(600); await disp.key('Escape'); await H.sleep(400);
+  await H.waitFor(() => disp.eval(`!!document.querySelector('.raid')`), 'raid', 20000);
+  await H.waitFor(() => disp.eval(`!!document.querySelector('.r-proj, .r-slash')`), 'attack', 30000);
+  await H.sleep(80);
+  const rr = await disp.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(OUT, 'shots', '35-raid.png'), Buffer.from(rr.result.data, 'base64'));
+  const rb = await disp.eval(`(() => { const r = document.querySelector('#r-arena').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  meta['35-raid'] = { x: rb.x * SCALE, y: rb.y * SCALE, w: rb.w * SCALE, h: rb.h * SCALE };
+  await disp.key('Escape'); await H.sleep(900); await disp.key('Escape'); await H.sleep(500);
   const dr = await disp.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(OUT, 'shots', '12-display.png'), Buffer.from(dr.result.data, 'base64'));
   const dbox = await disp.eval(`(() => { const r = document.querySelector('.d-controls').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);

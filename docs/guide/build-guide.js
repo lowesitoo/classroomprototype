@@ -79,7 +79,7 @@ function build() {
     <img src="${url(path.join(APP, 'build', 'icon.png'))}" alt="Classroom Quest">
     <h1>Classroom Quest</h1>
     <div class="sub">Teacher guide</div>
-    <div class="pill">Version 0.3.1 · Windows</div>
+    <div class="pill">Version 0.4.0 · Windows</div>
     <div class="meta">Turn class records into an adventure: every pupil is a hero who earns XP, gold and badges from their schoolwork.</div>
   </div>
   <section class="intro">
@@ -113,6 +113,13 @@ function build() {
       <tr><td>Make-up test completed · activity completed</td><td>1 each</td></tr>
       <tr><td>Star Snack from the pet shop (6 gold)</td><td>2</td></tr></table>
     <p>Stages: <strong>Egg</strong> (0) → <strong>Hatchling</strong> (10 snacks) → <strong>Buddy</strong> (35) → <strong>Hero Pet</strong> (80) → <strong>Mythic Pet</strong> (150). A stage, once reached, is kept even if a score is corrected. Pets start again as an egg each school year.</p>
+    <h2>Term grades (DepEd Order No. 015, s. 2026)</h2>
+    <p>For each component, the percentage score is the total raw score ÷ the highest possible score × 100. The Exams component is Summative Test 1 (30%) + Summative Test 2 (30%) + Term Exam (40%). The initial grade is the weighted sum (English, Filipino, Math, Science, AP, GMRC: Written Work 20%, Performance Tasks 50%, Exams 30%; EPP/TLE and MAPEH: 20 / 60 / 20). For SY 2026–2027 it is converted with DepEd's adjusted transmutation table (70.00 → 75); from SY 2027–2028 the initial grade is the term grade (zero-based). The final grade is the average of the three term grades. Grade 1 is descriptive this school year, Grade 2 from next school year.</p>
+    <h2>The Term Boss</h2>
+    <table><tr><th>Exam score</th><th>Hit</th></tr>
+      <tr><td>95% or more</td><td>140 (critical hit)</td></tr><tr><td>85–94%</td><td>100</td></tr><tr><td>75–84% (passing)</td><td>70</td></tr><tr><td>60–74%</td><td>40</td></tr><tr><td>Below 60% (showing up counts)</td><td>20</td></tr>
+      <tr><td>5 points above their own last exam</td><td>+30 Power Surge</td></tr></table>
+    <p>Hits grow a little with level and pet stage (up to +40%). When 80% of the class passes, the shield breaks and every hit does ×1.25. Defeating the boss gives every pet a trophy and 25 snacks; each phase cleared gives 5 snacks. No XP or gold is ever lost.</p>
     <h2>Terms</h2>
     <p>The year has <strong>three terms</strong> (DepEd three-term calendar, SY 2026–2027: Term 1 Jun 8 – Sep 15, Term 2 Sep 16 – Dec 18, Term 3 Jan 4 – Apr 8). Each assessment counts in the term its date falls in. Change the dates in <strong>Classes &amp; Pupils → Grading terms</strong> if your school differs.</p>
     <h2>Privacy and your data</h2>
@@ -144,7 +151,7 @@ app.whenReady().then(async () => {
   await w.webContents.executeJavaScript('document.fonts.ready.then(() => Promise.all([...document.images].map((i) => i.complete ? 1 : new Promise((r) => { i.onload = i.onerror = r; }))))');
   const pdf = await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true,
     displayHeaderFooter: true, headerTemplate: '<span></span>',
-    footerTemplate: '<div style="width:100%;font-size:8pt;color:#6d6488;font-family:Segoe UI,sans-serif;padding:0 15mm;display:flex;justify-content:space-between"><span>Classroom Quest · Teacher guide · 0.3.1</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>' });
+    footerTemplate: '<div style="width:100%;font-size:8pt;color:#6d6488;font-family:Segoe UI,sans-serif;padding:0 15mm;display:flex;justify-content:space-between"><span>Classroom Quest · Teacher guide · 0.4.0</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>' });
   fs.writeFileSync(process.argv[process.argv.length - 1], pdf);
   console.log('PDF bytes', pdf.length);
   app.quit();
