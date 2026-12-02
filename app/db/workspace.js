@@ -22,7 +22,7 @@ const FORMAT = 2;
 const APP_ID = 'classroom-quest';
 const SCHEMA = fs.readFileSync(path.join(__dirname, 'schema-v2.sql'), 'utf8');
 const DEFAULT_QUEST = { name: 'Class Quest', goal: 5000, reward: 'A class celebration' };
-const DEFAULT_DISPLAY = { leaderboard: true, names: 'short' };
+const DEFAULT_DISPLAY = { leaderboard: true, names: 'short', raidNumbers: true };
 const ARCHETYPES = ['knight', 'mage', 'ranger', 'healer', 'brawler', 'inventor'];
 
 class UserError extends Error {
@@ -236,9 +236,46 @@ function createWorkspace(db, file) {
 
   // ---- the engine's view of one academic year ----------------------------------------------
   function engineState(yearId) {
+    const st = engineStateBase(yearId);
+    const r = raidsOf(yearId, st);
+    st.raids = r.raids;
+    st.raidLoot = r.loot;
+    return st;
+  }
+
+  /**
+   * Term Boss raids of one year: for each class, one boss per term (engine.js raidFor), plus the
+   * loot each pupil on the roster earns (pet snacks, trophies). Recomputed from results every time.
+   */
+  function raidsOf(yearId, st) {
+    const tv = termsOf(yearId);
+    const day = localToday();
+    const raids = {};
+    const loot = {};
+    for (const c of q(`SELECT c.id FROM classes c JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ?`).all(yearId)) {
+      const pupils = q('SELECT pupil_id FROM enrollments WHERE class_id = ? AND year_id = ? AND ended_at IS NULL ORDER BY created_at, rowid').all(c.id, yearId).map((r) => r.pupil_id);
+      const subjectIds = q('SELECT id FROM subjects WHERE class_id = ? AND archived_at IS NULL').all(c.id).map((r) => r.id);
+      let prev = null;
+      raids[c.id] = tv.terms.map((t) => {
+        const seed = Array.from(c.id + yearId).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+        const r = E.raidFor(st, { pupils, subjectIds, termNo: t.n, termEndsOn: t.endsOn, today: day, prevPerPupil: prev, seed });
+        prev = r.avgHit;
+        for (const sid of pupils) {
+          const l = loot[sid] = loot[sid] || { snacks: 0, trophies: [] };
+          l.snacks += r.loot.snacks;
+          if (r.loot.trophy) l.trophies.push(r.loot.trophy);
+        }
+        return r;
+      });
+    }
+    return { raids, loot };
+  }
+
+  function engineStateBase(yearId) {
     const pupils = q(`SELECT p.* FROM pupils p JOIN enrollments e ON e.pupil_id = p.id WHERE e.year_id = ? ORDER BY e.created_at, e.rowid`).all(yearId);
-    const assessments = q(`SELECT a.*, s.name AS subject_name FROM assessments a JOIN subjects s ON s.id = a.subject_id
+    const assessments = q(`SELECT a.*, s.name AS subject_name, s.class_id FROM assessments a JOIN subjects s ON s.id = a.subject_id
       JOIN classes c ON c.id = s.class_id JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ?`).all(yearId);
+    const termList = termsOf(yearId).terms;
     const results = {};
     for (const a of assessments) results[a.id] = {};
     for (const r of q(`SELECT r.* FROM results r JOIN assessments a ON a.id = r.assessment_id JOIN subjects s ON s.id = a.subject_id
@@ -251,7 +288,7 @@ function createWorkspace(db, file) {
     for (const r of q('SELECT * FROM progression WHERE year_id = ?').all(yearId)) peak[r.pupil_id] = r.peak_level;
     return {
       students: pupils.map(pupilOut),
-      assessments: assessments.map((a) => ({ id: a.id, title: a.title, subject: a.subject_name, subjectId: a.subject_id, category: a.category,
+      assessments: assessments.map((a) => ({ id: a.id, title: a.title, subject: a.subject_name, subjectId: a.subject_id, classId: a.class_id, term: T.termOf(a.date, termList), category: a.category,
         kind: a.kind, max: a.max == null ? undefined : a.max, date: a.date, finalized: a.status === 'final' })),
       results,
       ledger: q('SELECT * FROM ledger WHERE year_id = ? ORDER BY seq').all(yearId).map((r) => ({ id: r.id, key: r.key, batch: r.batch, at: r.at,
@@ -391,7 +428,16 @@ function createWorkspace(db, file) {
       pupils: pupils.map((s) => { const sum = E.studentSummary(st, s.id);
         return { id: s.id, name: s.name, displayName: s.displayName, archetype: s.archetype, skin: s.skin, hair: s.hair, hairStyle: s.hairStyle, look: s.look,
           level: sum.level, appearanceLevel: sum.appearanceLevel,
-          pet: (() => { const pi = E.petInfo(st, s.id, peaks[s.id]); return { species: pets[s.id].species, name: pets[s.id].name, stage: pi.stage, accessories: pi.accessories, charm: sum.appearanceLevel >= 8 }; })() }; }),
+          pet: (() => { const pi = E.petInfo(st, s.id, peaks[s.id]); return { species: pets[s.id].species, name: pets[s.id].name, stage: pi.stage, accessories: pi.accessories, trophies: pi.trophies, charm: sum.appearanceLevel >= 8 }; })() }; }),
+      raid: (() => {
+        const r = (st.raids[ctx.class_id] || [])[tv.current - 1];
+        if (!r) return null;
+        return { boss: r.boss, termNo: r.termNo, termName: term.name, hp: r.hp, dealt: r.dealt, left: r.left, status: r.status, phase: r.phase, phasesCleared: r.phasesCleared,
+          loot: r.loot, battles: r.battles.map((b) => ({ id: b.id, subject: b.subject, type: b.type, date: b.date, shieldBreak: b.shieldBreak, total: b.total,
+            hpBefore: b.hpBefore, hpAfter: b.hpAfter, finalBlow: b.finalBlow, resting: b.resting,
+            hits: b.hits.map((h) => ({ sid: h.sid, damage: h.damage, crit: h.crit, surge: h.surge, makeup: h.makeup, skills: h.skills })) })) };
+      })(),
+      raidSeen: kvGet('raidSeen', {}),
       celebrations,
       rising: pupils.map((s) => ({ sid: s.id, moments: moments(s.id) })).filter((x) => x.moments.length).slice(0, 5),
       badgeWall: Object.entries(badgeWall).map(([id, set]) => ({ id, count: set.size })),
@@ -584,6 +630,8 @@ function createWorkspace(db, file) {
         batches: st.batches,
         peak: st.peak,
         pets: petsOf(yearId, st.students.map((s) => s.id)),
+        raids: st.raids[ctx.class_id] || [],
+        raidLoot: st.raidLoot,
         petPeak: petPeaks(yearId),
         drafts: kvGet('drafts', {}),
         display: kvGet('display', DEFAULT_DISPLAY),
@@ -774,7 +822,13 @@ function createWorkspace(db, file) {
         if (args && args.display) {
           const d = args.display;
           need(typeof d.leaderboard === 'boolean' && ['full', 'short', 'none'].includes(d.names), 'Display settings are invalid');
-          kvSet('display', { leaderboard: d.leaderboard, names: d.names });
+          need(d.raidNumbers === undefined || typeof d.raidNumbers === 'boolean', 'Display settings are invalid');
+          kvSet('display', { leaderboard: d.leaderboard, names: d.names, raidNumbers: d.raidNumbers !== false });
+        }
+        if (args && typeof args.raidSeenId === 'string' && args.raidSeenId.length < 80) {
+          const seen = kvGet('raidSeen', {});
+          seen[args.raidSeenId] = true;
+          kvSet('raidSeen', seen);
         }
         if (args && typeof args.celebratedReportId === 'string') {
           const c = kvGet('celebrated', {});
