@@ -129,7 +129,7 @@ test('tour', { timeout: 300000 }, async () => {
   await disp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: SCALE, mobile: false });
   await H.waitFor(() => disp.eval(`!!document.querySelector('.display')`), 'display');
   await H.waitFor(() => disp.eval(`!!document.querySelector('.raid')`), 'raid', 20000);
-  await H.waitFor(() => disp.eval(`!!document.querySelector('.r-proj, .r-slash')`), 'attack', 30000);
+  await H.waitFor(() => disp.eval(`!!document.querySelector('.r-proj, .r-slash, .r-beam, .r-uppercut, .r-nova, .r-crack')`), 'attack', 60000);
   await H.sleep(80);
   const rr = await disp.send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(OUT, 'shots', '35-raid.png'), Buffer.from(rr.result.data, 'base64'));
