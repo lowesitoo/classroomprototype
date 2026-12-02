@@ -227,6 +227,15 @@
         ${statCard('badge', 'Badges earned', badgeCount, 'across ' + E.ACHIEVEMENTS.length + ' achievement types')}
       </section>
 
+      ${(() => { const r = (state.raids || [])[(state.currentTerm || 1) - 1]; if (!r) return '';
+        const done = r.battles.length; const pct = Math.round((r.left / r.hp) * 100);
+        return `<section class="card boss-card"><div class="boss-card-art">${A.boss(r.boss.id, { phase: r.phase, defeated: r.status === 'defeated', size: 150 })}</div>
+          <div class="boss-card-body"><span class="eyebrow">⚔ ${esc(termName(r.termNo))} Boss</span><h3>${esc(r.boss.name)}</h3>
+          <div class="r-hp small"><div class="r-hp-fill" style="width:${pct}%"></div><span>${fmt(r.left)} / ${fmt(r.hp)} HP</span></div>
+          <p class="muted small">${r.status === 'defeated' ? 'Defeated! Every pet got the trophy and the loot.' : r.status === 'escaped' ? `Escaped. The class kept ${r.loot.snacks} snacks of loot.` : done ? `${done} battle${done === 1 ? '' : 's'} fought. ${r.phasesCleared ? `${r.phasesCleared} phase${r.phasesCleared === 1 ? '' : 's'} cleared. ` : ''}Every Summative Test and Term Exam is a battle.` : 'Waiting for the first battle: save a Summative Test or the Term Exam.'}
+          Boss HP is set so the class needs about a ${r.termNo === 1 ? '85%' : 'better-than-last-term'} average to win.</p>
+          <a class="btn btn-ghost btn-sm" href="#/display">${icon('screen')} Show the battle on the classroom display</a></div></section>`; })()}
+
       <div class="grid-2">
         <section class="card">
           <div class="card-head"><h3>${icon('quill')} Quick score entry</h3><a href="#/scores?new=1" class="link">+ Quick assessment</a></div>
@@ -981,6 +990,7 @@
           <div class="pet-info">
             <h3>🐾 ${esc(pt.name)} <span class="muted small">${esc(E.PET.SPECIES.find((x) => x.id === pt.species).name)} · ${esc(pi.stageName)}</span></h3>
             <div class="pet-stages">${PET_STAGE_NAMES.map((n, i) => `<span class="${i <= pi.stage ? 'on' : ''} ${i === pi.stage ? 'here' : ''}">${esc(n)}</span>`).join('<i>›</i>')}</div>
+            ${pi.trophies && pi.trophies.length ? `<p class="pet-trophies">${pi.trophies.map((t) => `${A.trophy(t, 18)} ${esc((E.RAID.BOSSES.find((b) => b.id === t) || {}).name || t)}`).join(' · ')}</p>` : ''}
             <div class="xpbar pet-bar" role="progressbar" aria-valuenow="${pi.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Pet growth"><div class="xpbar-fill" style="width:${pi.pct}%"></div>
               <span class="xpbar-label">${pi.next ? `${fmt(pi.growth)} snacks · ${fmt(pi.next.toGo)} more to ${esc(pi.next.name)}` : `${fmt(pi.growth)} snacks · fully grown!`}</span></div>
             <form class="row pet-form" id="pet-form">
@@ -1208,6 +1218,9 @@
             <div class="d-quest-bar"><div style="width:${questPct}%"></div></div>
             <div class="d-quest-foot">Together: ${fmt(dd.questXp)} / ${fmt(dd.quest.goal)} XP · Reward: ${esc(dd.quest.reward)}</div>
           </div>
+          ${dd.raid ? `<button type="button" class="d-boss-pill" id="d-boss-pill" title="Open the Term Boss battle">${A.boss(dd.raid.boss.id, { phase: dd.raid.phase, defeated: dd.raid.status === 'defeated', size: 64 })}
+            <span><strong>${esc(dd.raid.boss.name)}</strong><span class="d-boss-bar"><span style="width:${Math.round((dd.raid.left / dd.raid.hp) * 100)}%"></span></span>
+            <em>${dd.raid.status === 'defeated' ? 'Defeated!' : dd.raid.status === 'escaped' ? 'Escaped' : `${fmt(dd.raid.left)} / ${fmt(dd.raid.hp)} HP`}</em></span></button>` : ''}
         </header>
 
         <main class="d-grid ${opt.leaderboard ? '' : 'no-lb'}">
@@ -1257,10 +1270,12 @@
           <button type="button" id="dc-lb" aria-pressed="${opt.leaderboard}">${icon('crown')} Leaderboard: ${opt.leaderboard ? 'On' : 'Off'}</button>
           <button type="button" id="dc-names">${icon('eye')} Names: ${({ full: 'Full', short: 'First + initial', none: 'Hidden' })[opt.names]}</button>
           <button type="button" id="dc-cele">${icon('spark')} Celebrate</button>
+          ${dd.raid ? `<button type="button" id="dc-raid">⚔ Boss battle</button><button type="button" id="dc-dmg" aria-pressed="${opt.raidNumbers !== false}">Damage: ${opt.raidNumbers !== false ? 'Shown' : 'Hidden'}</button>` : ''}
           <button type="button" id="dc-fs">${icon('screen')} Full screen</button>
           <a href="#/dashboard" class="dc-exit">✕ Exit</a>
         </div>
         <div id="celebrate"></div>
+        <div id="raid-box"></div>
       </div>`;
     },
 
@@ -1271,7 +1286,10 @@
         return;
       }
       const opt = dd.display;
-      const saveDisplay = () => call('saveDisplaySettings', { display: { leaderboard: opt.leaderboard, names: opt.names } }).catch(() => {});
+      const saveDisplay = () => call('saveDisplaySettings', { display: { leaderboard: opt.leaderboard, names: opt.names, raidNumbers: opt.raidNumbers !== false } }).catch(() => {});
+      if ($('#dc-raid')) $('#dc-raid').addEventListener('click', () => this.raid(null));
+      if ($('#d-boss-pill')) $('#d-boss-pill').addEventListener('click', () => this.raid(null));
+      if ($('#dc-dmg')) $('#dc-dmg').addEventListener('click', () => { opt.raidNumbers = opt.raidNumbers === false; saveDisplay(); render(); });
       $('#dc-lb').addEventListener('click', () => { opt.leaderboard = !opt.leaderboard; saveDisplay(); render(); });
       $('#dc-names').addEventListener('click', () => { opt.names = { full: 'short', short: 'none', none: 'full' }[opt.names]; saveDisplay(); render(); });
       $('#dc-fs').addEventListener('click', () => {
@@ -1294,11 +1312,169 @@
       }
 
       const last = dd.lastBatch;
-      if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length || (last.petUps || []).length)) {
-        dd.celebratedLast = true;
-        call('saveDisplaySettings', { celebratedReportId: last.id }).catch(() => {});
-        setTimeout(() => this.celebrate(false), 400);
+      const celebrateNext = () => {
+        if (last && !dd.celebratedLast && (last.levelUps.length || last.achievements.length || (last.petUps || []).length)) {
+          dd.celebratedLast = true;
+          call('saveDisplaySettings', { celebratedReportId: last.id }).catch(() => {});
+          setTimeout(() => this.celebrate(false), 400);
+        }
+      };
+      const newest = dd.raid && dd.raid.battles[dd.raid.battles.length - 1];
+      if (newest && !(dd.raidSeen || {})[newest.id]) {
+        dd.raidSeen = Object.assign({}, dd.raidSeen, { [newest.id]: true });
+        call('saveDisplaySettings', { raidSeenId: newest.id }).catch(() => {});
+        setTimeout(() => this.raid(newest.id, celebrateNext), 400);
+      } else celebrateNext();
+    },
+
+    /**
+     * Term Boss battle on the projector: an arena where every hero steps up and attacks in their
+     * own style (slash, fireball, arrow, light beam, punch, gear) with damage numbers and skills.
+     * Weaker hits are just as heroic; a Power Surge is the biggest moment of all.
+     * battleId: which battle (null = the latest, or the boss's entrance). onDone runs after closing.
+     */
+    raid(battleId, onDone) {
+      const box = $('#raid-box');
+      const r = dd && dd.raid;
+      if (!box || !r) return;
+      const opt = dd.display;
+      const showNums = opt.raidNumbers !== false;
+      const nm = (sid) => { const p = dd.pupils.find((x) => x.id === sid); return (p && displayName(p, opt.names)) || 'Hero'; };
+      const pupil = (sid) => dd.pupils.find((x) => x.id === sid);
+      const PH = E.RAID.PHASES;
+      const phaseAt = (left) => (left > (r.hp * 2) / 3 ? 0 : left > r.hp / 3 ? 1 : 2);
+      const MELEE = new Set(['knight', 'brawler']);
+      let bi = battleId ? r.battles.findIndex((b) => b.id === battleId) : r.battles.length - 1;
+      let run = 0; // bumps on navigation/close so a running replay stops
+      const wait = (ms, id) => new Promise((res) => setTimeout(() => res(id === run), ms));
+      const close = () => { run++; box.innerHTML = ''; document.removeEventListener('keydown', onKey); if (onDone) { const f = onDone; onDone = null; f(); } };
+      const onKey = (ev) => { if (ev.key === 'Escape') close(); };
+      document.addEventListener('keydown', onKey);
+      cleanups.push(() => { run++; document.removeEventListener('keydown', onKey); });
+      const hpBar = (left) => `<div class="r-hp"><div class="r-hp-fill" style="width:${Math.max(0, Math.round((left / r.hp) * 100))}%"></div><span>${fmt(Math.max(0, left))} / ${fmt(r.hp)} HP</span></div>`;
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const show = async () => {
+        const id = ++run;
+        const b = r.battles[bi];
+        const head = `<div class="r-head"><div><span class="r-kicker">${esc(r.termName)} Boss</span><h2>${esc(r.boss.name)}</h2>
+          <span class="r-phase">${b ? `Battle ${bi + 1} of ${r.battles.length}: ${esc(b.type)} · ${esc(b.subject)}` : 'A new boss appears!'}</span></div>
+          <div class="r-nav">${bi > 0 ? '<button type="button" data-r="prev">‹ Previous battle</button>' : ''}${bi < r.battles.length - 1 ? '<button type="button" data-r="next">Next battle ›</button>' : ''}<button type="button" data-r="close">Close ✕</button></div></div>`;
+        if (!b) {
+          box.innerHTML = `<div class="raid">${head}<div class="r-intro">${A.boss(r.boss.id, { size: 380 })}
+            <p class="r-big">The ${esc(r.boss.name)} has arrived!</p>
+            <p>Every <strong>Summative Test</strong> and the <strong>Term Exam</strong> is a battle. Everyone's effort counts: when most of the class passes, the boss's shield breaks.</p>${hpBar(r.hp)}</div></div>`;
+          bind(); return;
+        }
+        const fighters = b.hits.map((h) => h.sid);
+        const n = fighters.length + b.resting.length;
+        const size = n <= 10 ? 116 : n <= 20 ? 86 : n <= 30 ? 68 : 56;
+        const heroSlot = (sid, cls) => { const p = pupil(sid); return p ? `<div class="r-hero ${cls || ''}" data-sid="${esc(sid)}">${A.character(p, p.appearanceLevel, { size })}<span>${esc(nm(sid))}</span></div>` : ''; };
+        box.innerHTML = `<div class="raid">${head}
+          <div class="r-arena" id="r-arena">
+            <div class="r-party" style="--cols:${Math.ceil(Math.sqrt(Math.max(1, fighters.length) * 1.4))}">${fighters.map((sid) => heroSlot(sid)).join('')}</div>
+            <div class="r-bossbox">${hpBar(b.hpBefore)}<div class="r-boss shield-up" id="r-boss">${A.boss(r.boss.id, { phase: phaseAt(b.hpBefore), size: 380 })}<div class="r-shield"></div></div></div>
+            ${b.resting.length ? `<div class="r-camp"><span>⛺ Resting at camp</span>${b.resting.map((sid) => heroSlot(sid, 'resting')).join('')}</div>` : ''}
+            <div class="r-fx" id="r-fx"></div>
+          </div>
+          <div class="r-banner" id="r-banner">Battle start!</div>
+          <div class="r-ticker" id="r-log"></div></div>`;
+        bind();
+        const arena = $('#r-arena', box), fx = $('#r-fx', box), banner = $('#r-banner', box), log = $('#r-log', box);
+        const bossEl = () => $('#r-boss', box);
+        const center = (el) => { const a = arena.getBoundingClientRect(), e = el.getBoundingClientRect(); return { x: e.left - a.left + e.width / 2, y: e.top - a.top + e.height / 2 }; };
+        const spawn = (html, x, y, cls) => { const el = document.createElement('div'); el.className = 'r-fxel ' + (cls || ''); el.innerHTML = html; el.style.left = x + 'px'; el.style.top = y + 'px'; fx.appendChild(el); return el; };
+        const say = (text, cls) => { banner.className = 'r-banner ' + (cls || ''); banner.textContent = text; };
+        const speed = reduced ? 0.3 : Math.max(0.45, Math.min(1, 16 / Math.max(1, b.hits.length)));
+        if (!(await wait(700, id))) return;
+
+        // Shield: breaks when most of the class passed; otherwise it holds, but every hit still counts.
+        if (b.shieldBreak) {
+          say('🛡 Most of the class passed: the SHIELD BREAKS! Everyone hits ×1.25', 'good');
+          const bc = center(bossEl());
+          for (let i = 0; i < 10; i++) {
+            const shard = spawn('<i></i>', bc.x, bc.y, 'r-shard');
+            const ang = (i / 10) * Math.PI * 2;
+            shard.animate([{ transform: 'translate(-50%,-50%)', opacity: 1 }, { transform: `translate(${Math.cos(ang) * 220 - 50}%, ${Math.sin(ang) * 220 - 50}%) rotate(${i * 50}deg)`, opacity: 0 }], { duration: 900, easing: 'ease-out', fill: 'forwards' });
+          }
+          bossEl().classList.replace('shield-up', 'shield-broken');
+        } else say('The shield holds… but every hit still counts!');
+        if (!(await wait(1300, id))) return;
+
+        let left = b.hpBefore, curPhase = phaseAt(b.hpBefore);
+        for (const h of b.hits) {
+          const p = pupil(h.sid);
+          const heroEl = box.querySelector(`.r-hero[data-sid="${CSS.escape(h.sid)}"]`);
+          if (!heroEl) continue;
+          const arch = (p && p.archetype) || 'knight';
+          const big = h.surge;
+          if (big) { say(`⚡ POWER SURGE! ${nm(h.sid)} beat their last exam!`, 'surge'); heroEl.classList.add('surging'); if (!(await wait(700, id))) return; }
+          else if (h.crit) say(`💥 ${nm(h.sid)}: CRITICAL HIT!`, 'crit');
+          else say(`${nm(h.sid)} attacks!`);
+          heroEl.classList.add('attacking');
+          h.skills.forEach((k, i) => { const hc = center(heroEl); const tag = spawn(`<b>${esc(k)}</b>`, hc.x, hc.y - size * 0.7 - i * 22, 'r-skilltag'); setTimeout(() => tag.remove(), 1400); });
+          const from = center(heroEl), to = center(bossEl());
+          if (MELEE.has(arch)) {
+            // Charge in, strike, come back.
+            await heroEl.animate([{ transform: 'translate(0,0)' }, { transform: `translate(${to.x - from.x - 120}px, ${to.y - from.y}px) scale(1.25)` }], { duration: 260 * speed + 120, easing: 'ease-in', fill: 'forwards' }).finished;
+            const slash = spawn(A.attackFx(arch, big), to.x - 40, to.y, 'r-slash');
+            setTimeout(() => slash.remove(), 450);
+          } else {
+            const proj = spawn(A.attackFx(arch, big), from.x, from.y, 'r-proj ' + arch);
+            await proj.animate([{ transform: 'translate(-50%,-50%) scale(.6)' }, { transform: `translate(calc(-50% + ${to.x - from.x}px), calc(-50% + ${to.y - from.y}px)) scale(1)` }],
+              { duration: (big ? 700 : 420) * speed + 80, easing: arch === 'healer' ? 'ease-in-out' : 'ease-in', fill: 'forwards' }).finished;
+            proj.remove();
+          }
+          // Impact: burst, shake, damage number, HP drops.
+          const boom = spawn(A.impactFx(big || h.crit), to.x, to.y, 'r-impact');
+          setTimeout(() => boom.remove(), 500);
+          const bel = bossEl(); bel.classList.remove('hit'); void bel.offsetWidth; bel.classList.add('hit');
+          const num = spawn(`${showNums ? `−${fmt(h.damage)}` : 'HIT!'}${h.crit ? '<small>CRITICAL!</small>' : ''}${big ? '<small>POWER SURGE!</small>' : ''}`, to.x + (Math.random() * 120 - 60), to.y - 60, 'r-num' + (big ? ' surge' : h.crit ? ' crit' : ''));
+          setTimeout(() => num.remove(), 1300);
+          left -= h.damage;
+          $('.r-hp', box).outerHTML = hpBar(Math.max(b.hpAfter, left));
+          const ph = phaseAt(Math.max(b.hpAfter, left));
+          if (ph !== curPhase && !(b.finalBlow && left <= 0)) { curPhase = ph; bel.querySelector('svg').outerHTML = A.boss(r.boss.id, { phase: ph, size: 380 }); say(`The ${r.boss.name} is ${PH[ph].toLowerCase()}!`, 'crit'); }
+          const li = document.createElement('span');
+          li.className = 'r-tick' + (big ? ' surge' : h.crit ? ' crit' : '');
+          li.textContent = `${nm(h.sid)} ${showNums ? '−' + fmt(h.damage) : 'hit'}${h.skills.length ? ' · ' + h.skills.join(', ') : ''}`;
+          log.prepend(li);
+          if (MELEE.has(arch)) heroEl.animate([{ transform: `translate(${to.x - from.x - 120}px, ${to.y - from.y}px) scale(1.25)` }, { transform: 'translate(0,0)' }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
+          if (!(await wait((big ? 1300 : h.crit ? 650 : 330) * speed, id))) return;
+          heroEl.classList.remove('attacking', 'surging');
+        }
+
+        // The end of the battle: the boss strikes back, or falls.
+        if (b.finalBlow) {
+          say(`🏆 VICTORY! The ${r.boss.name} is defeated!`, 'surge');
+          const bel = bossEl(); bel.classList.add('falling');
+          await wait(900, id);
+          bel.innerHTML = A.boss(r.boss.id, { defeated: true, size: 380 });
+          const bc = center(bel);
+          for (let i = 0; i < 24; i++) {
+            const loot = spawn(i % 6 === 0 ? A.trophy(r.boss.id, 34) : A.star(12, 12, 11, ['#ffd166', '#ff8fd0', '#7ff3ff', '#5fe08a'][i % 4]).replace('<polygon', '<svg viewBox="0 0 24 24" width="22" height="22"><polygon') + '</svg>', bc.x + (Math.random() * 500 - 250), -20, 'r-loot');
+            loot.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: `translateY(${arena.clientHeight}px) rotate(${Math.random() * 360}deg)`, opacity: 0.2 }], { duration: 1800 + Math.random() * 1200, delay: Math.random() * 600, easing: 'ease-in', fill: 'forwards' });
+          }
+          log.insertAdjacentHTML('afterbegin', `<span class="r-tick surge">Every pet earns the ${esc(r.boss.name)} trophy and ${E.RAID.LOOT.defeat + 2 * E.RAID.LOOT.phase} snacks!</span>`);
+        } else {
+          say(`${showNums ? `Together: −${fmt(b.total)} damage!` : 'What a team attack!'} The ${r.boss.name} strikes back…`);
+          await wait(900, id);
+          const bel = bossEl();
+          bel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-90px) scale(1.08)' }, { transform: 'translateX(0)' }], { duration: 600, easing: 'ease-in-out' });
+          const party = $('.r-party', box);
+          party.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-10px)' }, { transform: 'translateX(10px)' }, { transform: 'translateX(0)' }], { duration: 400, delay: 300 });
+          spawn('', 0, 0, 'r-flash');
+          await wait(900, id);
+          say(`${b.hpAfter > 0 ? `${fmt(b.hpAfter)} HP left: the ${r.boss.name} is ${PH[phaseAt(b.hpAfter)].toLowerCase()}. ` : ''}Study hard for the next battle!${b.resting.length ? ' Resting heroes can still strike with a make-up test.' : ''}`);
+        }
+      };
+      function bind() {
+        box.querySelectorAll('[data-r]').forEach((el) => el.addEventListener('click', () => {
+          const k = el.dataset.r;
+          if (k === 'close') close(); else { bi += k === 'next' ? 1 : -1; show(); }
+        }));
       }
+      show();
     },
 
     /** Brief, skippable celebration overlay for the latest save. */

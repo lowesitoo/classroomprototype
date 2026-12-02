@@ -591,6 +591,10 @@
       { id: 'kraken', name: 'Gloomtide Kraken' },
       { id: 'wyrm', name: 'Ember Wyrm' },
       { id: 'colossus', name: 'Hollow Colossus' },
+      { id: 'yeti', name: 'Frostfang Yeti' },
+      { id: 'slime', name: 'King Gloop' },
+      { id: 'roc', name: 'Stormwing Roc' },
+      { id: 'thorn', name: 'Thornbloom Beast' },
     ],
     HITS: [[0.95, 140, 'crit'], [0.85, 100], [0.75, 70], [0.60, 40], [0, 20]], // [min score, hit]
     MAGE_CRIT: 200, SURGE: 30, SURGE_GAIN: 0.05, RALLY: 10,
@@ -607,7 +611,8 @@
    *      prevPerPupil (average hit per pupil per exam last term, or null) }
    */
   function raidFor(state, o) {
-    const boss = RAID.BOSSES[(o.termNo - 1) % RAID.BOSSES.length];
+    // o.seed (from the class and year) varies the line-up, so classes and years meet different bosses.
+    const boss = RAID.BOSSES[((o.seed || 0) + o.termNo - 1) % RAID.BOSSES.length];
     const perPupil = o.termNo > 1 && o.prevPerPupil
       ? Math.max(RAID.TARGET_MIN, Math.min(RAID.TARGET_MAX, Math.round(o.prevPerPupil * RAID.STRETCH))) : RAID.TARGET;
     const hp = Math.max(1, o.pupils.length * o.subjectIds.length * 3 * perPupil);

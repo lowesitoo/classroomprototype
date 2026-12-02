@@ -257,7 +257,8 @@ function createWorkspace(db, file) {
       const subjectIds = q('SELECT id FROM subjects WHERE class_id = ? AND archived_at IS NULL').all(c.id).map((r) => r.id);
       let prev = null;
       raids[c.id] = tv.terms.map((t) => {
-        const r = E.raidFor(st, { pupils, subjectIds, termNo: t.n, termEndsOn: t.endsOn, today: day, prevPerPupil: prev });
+        const seed = Array.from(c.id + yearId).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
+        const r = E.raidFor(st, { pupils, subjectIds, termNo: t.n, termEndsOn: t.endsOn, today: day, prevPerPupil: prev, seed });
         prev = r.avgHit;
         for (const sid of pupils) {
           const l = loot[sid] = loot[sid] || { snacks: 0, trophies: [] };

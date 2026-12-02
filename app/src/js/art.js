@@ -294,6 +294,8 @@
       if (acc.has('hat')) parts.push(petAccessory('hat', c));
       if (st === 4 && !acc.has('hat')) parts.push(`<ellipse cx="40" cy="12" rx="11" ry="3" fill="none" stroke="${GOLD}" stroke-width="2.4"/>`);
       if (p.charm) parts.push(`<circle cx="40" cy="51" r="3.2" fill="#7ff3ff" stroke="#fff" stroke-width="1.2" class="cq-tw"/>`);
+      (p.trophies || []).slice(0, 3).forEach((t, i) => { const col = (BOSS_COLORS[t] || {}).body || GOLD;
+        parts.push(`<g transform="translate(${26 + i * 7} 60)"><path d="M-2 -6 L0 -1 L2 -6" stroke="${col}" stroke-width="2" fill="none"/><circle r="3.4" fill="${GOLD}" stroke="#b8860b" stroke-width="1"/></g>`); });
       parts.push('</g></g>');
       if (st >= 3) parts.push(sparkle(10, 22, 4, 'cq-tw') + sparkle(70, 30, 3.5, 'cq-tw cq-d2'));
     }
@@ -399,5 +401,138 @@
       <text x="17" y="20" text-anchor="middle" dominant-baseline="central" font-family="Fredoka, Nunito, sans-serif" font-weight="700" font-size="${level >= 10 ? 13 : 15}" fill="${legend ? '#3b2f7a' : '#fff'}">${level}</text></svg>`;
   }
 
-  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, HAIR_STYLES, lookOf, character, pet, PETS, coin, xpGem, badge, levelShield, star };
+  // ---- Term Bosses (original designs) ------------------------------------------------
+  // boss(id, { phase: 0 arrives · 1 enraged · 2 final stand, defeated, size }). Each phase looks
+  // more battered and angrier; defeated bosses are greyed with X eyes.
+  const BOSS_COLORS = {
+    kraken: { body: '#6d4bd8', dark: '#3b2585', belly: '#b9a6ff', eye: '#fff36b', accent: '#3fe0d0' },
+    wyrm: { body: '#e4572e', dark: '#8f2a12', belly: '#ffcf8a', eye: '#fff36b', accent: '#ffb000' },
+    colossus: { body: '#7b8597', dark: '#3f4656', belly: '#a9b2c3', eye: '#7ff3ff', accent: '#9b6bff' },
+    yeti: { body: '#e9f4ff', dark: '#5f86b8', belly: '#bfe0ff', eye: '#4fc3ff', accent: '#9fe8ff' },
+    slime: { body: '#5fd38a', dark: '#23804a', belly: '#b6f5c9', eye: '#fff36b', accent: '#ffd166' },
+    roc: { body: '#3f6fd8', dark: '#1f3a7a', belly: '#ffe08a', eye: '#fff36b', accent: '#7ff3ff' },
+    thorn: { body: '#4f8f3a', dark: '#24521a', belly: '#c7e59a', eye: '#ffb000', accent: '#e8459a' },
+  };
+  function bossEyes(c, phase, defeated, cx1, cx2, cy, r) {
+    if (defeated) return [cx1, cx2].map((x) => `<path d="M${x - r} ${cy - r} L${x + r} ${cy + r} M${x + r} ${cy - r} L${x - r} ${cy + r}" stroke="#2b2140" stroke-width="4" stroke-linecap="round"/>`).join('');
+    const col = phase >= 1 ? '#ff3b3b' : c.eye;
+    const brow = phase >= 1 ? `<path d="M${cx1 - r - 4} ${cy - r - 8} L${cx1 + r} ${cy - r + 2} M${cx2 + r + 4} ${cy - r - 8} L${cx2 - r} ${cy - r + 2}" stroke="#2b2140" stroke-width="5" stroke-linecap="round"/>` : '';
+    return [cx1, cx2].map((x) => `<circle cx="${x}" cy="${cy}" r="${r}" fill="${col}" stroke="#2b2140" stroke-width="3"/><circle cx="${x}" cy="${cy + 1}" r="${r * 0.45}" fill="#2b2140"/>`).join('') + brow;
+  }
+  function boss(id, opts) {
+    opts = opts || {};
+    const c = BOSS_COLORS[id] || BOSS_COLORS.kraken;
+    const phase = opts.phase || 0, dead = !!opts.defeated;
+    const size = opts.size || 240;
+    const cracks = phase >= 2 && !dead ? `<path d="M88 52 l8 12 l-6 8 l10 10 M120 70 l-8 10 l6 8" stroke="#1b1230" stroke-width="3" fill="none" opacity=".7"/>` : '';
+    const parts = [`<ellipse cx="100" cy="152" rx="78" ry="7" fill="#000" opacity=".25"/>`];
+    if (id === 'wyrm') {
+      const fire = phase >= 1 && !dead;
+      const wing = `<path d="M70 70 C40 30 6 40 4 76 C20 70 26 86 40 82 C32 98 54 100 70 92 Z" fill="${c.dark}"/>`;
+      parts.push(wing + `<g transform="translate(200 0) scale(-1 1)">${wing}</g>`);
+      if (fire) parts.push(`<g class="cq-flicker"><path d="M10 74 Q2 52 18 40 Q16 58 28 54 Q22 70 10 74 Z M190 74 Q198 52 182 40 Q184 58 172 54 Q178 70 190 74 Z" fill="${c.accent}" opacity=".9"/></g>`);
+      parts.push(`<path d="M150 120 Q190 128 186 100 Q176 116 150 108 Z" fill="${c.body}"/>`);
+      parts.push(`<ellipse cx="100" cy="110" rx="52" ry="40" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/><ellipse cx="100" cy="118" rx="32" ry="26" fill="${c.belly}"/>`);
+      parts.push(`<path d="M76 60 L68 30 L86 52 Z M124 60 L132 30 L114 52 Z" fill="${c.accent}"/>`);
+      parts.push(`<ellipse cx="100" cy="66" rx="38" ry="30" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      parts.push(`<path d="M80 82 Q100 94 120 82" stroke="#2b2140" stroke-width="4" fill="none"/><path d="M86 83 l3 6 l3 -5 M108 83 l3 6 l3 -5" fill="#fff"/>`);
+      parts.push(bossEyes(c, phase, dead, 86, 114, 62, 8));
+      if (phase >= 2 && !dead) parts.push(`<g class="cq-rise cq-r1"><circle cx="70" cy="44" r="5" fill="#9aa" opacity=".6"/></g><g class="cq-rise cq-r3"><circle cx="132" cy="40" r="4" fill="#9aa" opacity=".6"/></g>`);
+    } else if (id === 'colossus') {
+      parts.push(`<rect x="38" y="70" width="26" height="62" rx="8" fill="${c.dark}"/><rect x="136" y="70" width="26" height="62" rx="8" fill="${c.dark}"/>`);
+      parts.push(`<rect x="62" y="64" width="76" height="80" rx="12" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      parts.push(`<rect x="72" y="20" width="56" height="48" rx="10" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      const core = dead ? '#555' : phase >= 1 ? '#ff3b3b' : c.eye;
+      parts.push(`<circle class="${dead ? '' : 'cq-pulse'}" cx="100" cy="102" r="14" fill="${core}" stroke="${c.dark}" stroke-width="3" style="transform-origin:100px 102px"/>`);
+      parts.push(bossEyes(c, phase, dead, 88, 112, 42, 6));
+      parts.push(`<path d="M86 58 h28" stroke="#2b2140" stroke-width="4" stroke-linecap="round"/>`);
+      if (phase >= 2 && !dead) parts.push(`<ellipse class="cq-pulse" cx="100" cy="90" rx="90" ry="70" fill="${c.accent}" opacity=".18" style="transform-origin:100px 90px"/>`);
+      parts.push(cracks.replace(/M88 52/, 'M78 76').replace(/M120 70/, 'M124 90'));
+    } else if (id === 'yeti') {
+      const angry = phase >= 1 && !dead;
+      parts.push(`<path d="M40 150 Q30 96 52 70 Q70 48 100 46 Q130 48 148 70 Q170 96 160 150 Z" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      parts.push(`<path d="M44 96 Q18 110 22 140 Q36 140 46 120 Z M156 96 Q182 110 178 140 Q164 140 154 120 Z" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      parts.push(`<ellipse cx="100" cy="112" rx="34" ry="30" fill="${c.belly}"/>`);
+      parts.push(`<path d="M70 58 Q60 36 74 30 Q76 44 84 50 Z M130 58 Q140 36 126 30 Q124 44 116 50 Z" fill="${c.accent}" stroke="${c.dark}" stroke-width="2"/>`);
+      parts.push(`<ellipse cx="100" cy="80" rx="30" ry="22" fill="${c.belly}"/>`);
+      parts.push(bossEyes(c, phase, dead, 88, 112, 74, 7));
+      parts.push(`<path d="M86 92 Q100 ${angry ? 84 : 100} 114 92" stroke="#2b2140" stroke-width="4" fill="none"/><path d="M90 92 l3 6 l3 -5 M104 92 l3 6 l3 -5" fill="#fff"/>`);
+      if (angry) parts.push(`<g class="cq-rise cq-r1"><path d="M30 40 l4 8 l-8 0 z" fill="${c.accent}"/></g><g class="cq-rise cq-r3"><path d="M170 34 l4 8 l-8 0 z" fill="${c.accent}"/></g>`);
+      if (phase >= 2 && !dead) parts.push(`<path d="M70 110 l10 8 l-6 10 M124 100 l-8 12" stroke="${c.dark}" stroke-width="3" fill="none"/>`);
+    } else if (id === 'slime') {
+      const squash = phase >= 1 && !dead ? 0.94 : 1;
+      parts.push(`<g transform="translate(100 150) scale(1 ${squash}) translate(-100 -150)">`
+        + `<path d="M24 150 Q14 92 60 66 Q100 44 140 66 Q186 92 176 150 Z" fill="${c.body}" stroke="${c.dark}" stroke-width="3" opacity=".95"/>`
+        + `<ellipse cx="74" cy="80" rx="14" ry="8" fill="#fff" opacity=".35"/>`
+        + `<circle cx="140" cy="120" r="7" fill="${c.belly}" opacity=".7"/><circle cx="56" cy="128" r="5" fill="${c.belly}" opacity=".7"/></g>`);
+      parts.push(`<path d="M72 54 L78 28 L90 46 L100 22 L110 46 L122 28 L128 54 Z" fill="${dead ? '#999' : c.accent}" stroke="#b8860b" stroke-width="2"/><circle cx="100" cy="40" r="4" fill="#e8459a"/>`);
+      parts.push(bossEyes(c, phase, dead, 82, 118, 96, 10));
+      parts.push(`<path d="M80 122 Q100 ${phase >= 1 ? 112 : 132} 120 122" stroke="#2b2140" stroke-width="4" fill="none" stroke-linecap="round"/>`);
+      if (phase >= 2 && !dead) parts.push(`<g class="cq-rise cq-r2"><circle cx="30" cy="96" r="6" fill="${c.body}" opacity=".8"/></g><g class="cq-rise cq-r4"><circle cx="172" cy="90" r="5" fill="${c.body}" opacity=".8"/></g>`);
+    } else if (id === 'roc') {
+      const storm = phase >= 1 && !dead;
+      const wing = `<path d="M84 80 C60 40 18 30 6 50 C24 54 22 70 36 70 C26 82 40 92 60 90 C52 102 70 106 86 98 Z" fill="${c.dark}"/>`;
+      parts.push(wing + `<g transform="translate(200 0) scale(-1 1)">${wing}</g>`);
+      if (storm) parts.push(`<g class="cq-flicker"><path d="M24 30 l10 14 l-6 2 l10 14" stroke="${c.accent}" stroke-width="4" fill="none"/><path d="M176 26 l-10 14 l6 2 l-10 14" stroke="${c.accent}" stroke-width="4" fill="none"/></g>`);
+      parts.push(`<ellipse cx="100" cy="104" rx="40" ry="44" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/><ellipse cx="100" cy="114" rx="24" ry="30" fill="${c.belly}"/>`);
+      parts.push(`<path d="M82 146 l-6 8 M90 148 l0 8 M118 146 l6 8 M110 148 l0 8" stroke="#ffb000" stroke-width="4" stroke-linecap="round"/>`);
+      parts.push(`<circle cx="100" cy="62" r="28" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/><path d="M84 38 Q90 18 100 34 Q110 18 116 38" fill="${c.accent}"/>`);
+      parts.push(`<path d="M92 72 L100 90 L108 72 Z" fill="#ffb000" stroke="#a0620a" stroke-width="2"/>`);
+      parts.push(bossEyes(c, phase, dead, 89, 111, 60, 7));
+      if (phase >= 2 && !dead) parts.push(`<path d="M76 100 l8 -6 M124 108 l-8 -4" stroke="${c.dark}" stroke-width="3"/>`);
+    } else if (id === 'thorn') {
+      const bloom = phase >= 1 && !dead;
+      parts.push(`<path d="M30 150 Q40 120 60 118 M170 150 Q160 120 140 118 M70 150 Q74 132 84 128 M130 150 Q126 132 116 128" stroke="${c.dark}" stroke-width="8" fill="none" stroke-linecap="round"/>`);
+      parts.push(`<ellipse cx="100" cy="104" rx="50" ry="40" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      parts.push([[56, 82], [144, 82], [70, 66], [130, 66], [100, 60]].map(([x, y]) => `<path d="M${x} ${y} l-4 -12 l9 7 z" fill="${c.dark}"/>`).join(''));
+      const petals = [0, 60, 120, 180, 240, 300].map((a) => `<ellipse cx="100" cy="30" rx="10" ry="18" fill="${bloom ? c.accent : c.belly}" transform="rotate(${a} 100 52)"/>`).join('');
+      parts.push(`<g class="${bloom ? 'cq-spin' : ''}" style="transform-origin:100px 52px">${petals}</g><circle cx="100" cy="52" r="18" fill="#ffd166" stroke="#a0620a" stroke-width="2"/>`);
+      parts.push(bossEyes(c, phase, dead, 84, 116, 104, 9));
+      parts.push(`<path d="M84 124 Q100 ${phase >= 1 ? 116 : 132} 116 124" stroke="#2b2140" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M88 124 l3 6 l3 -5 M106 124 l3 6 l3 -5" fill="#fff"/>`);
+      if (phase >= 2 && !dead) parts.push(`<g class="cq-rise cq-r1"><ellipse cx="40" cy="70" rx="5" ry="8" fill="${c.accent}"/></g><g class="cq-rise cq-r3"><ellipse cx="166" cy="62" rx="5" ry="8" fill="${c.accent}"/></g>`);
+    } else { // kraken
+      const broken = phase >= 2 && !dead;
+      const arms = [[46, 120], [66, 132], [88, 140], [112, 140], [134, 132], [154, 120]];
+      parts.push(arms.map(([x, y], i) => {
+        const short = broken && (i === 1 || i === 4);
+        const d = i < 3 ? -1 : 1;
+        const len = short ? 14 : 34;
+        return `<path d="M${x} ${y - 16} Q${x + d * 14} ${y + len * 0.4} ${x + d * 6} ${y + len - 16}" stroke="${c.body}" stroke-width="13" fill="none" stroke-linecap="round"/>`
+          + (short ? `<circle cx="${x + d * 6}" cy="${y + len - 16}" r="5" fill="${c.dark}"/>` : `<circle cx="${x + d * 9}" cy="${y + 4}" r="2.4" fill="${c.belly}"/>`);
+      }).join(''));
+      parts.push(`<ellipse cx="100" cy="74" rx="62" ry="58" fill="${c.body}" stroke="${c.dark}" stroke-width="3"/>`);
+      parts.push(`<ellipse cx="78" cy="40" rx="10" ry="6" fill="#fff" opacity=".25"/><circle cx="130" cy="58" r="6" fill="${c.dark}" opacity=".4"/><circle cx="66" cy="70" r="4" fill="${c.dark}" opacity=".4"/>`);
+      parts.push(bossEyes(c, phase, dead, 80, 120, 80, 12));
+      parts.push(`<path d="M86 108 Q100 ${phase >= 1 ? 100 : 116} 114 108" stroke="#2b2140" stroke-width="4" fill="none" stroke-linecap="round"/>`);
+      if (phase >= 1 && !dead) parts.push(`<g class="cq-rise cq-r2"><circle cx="40" cy="40" r="5" fill="${c.accent}" opacity=".7"/></g><g class="cq-rise cq-r4"><circle cx="164" cy="34" r="4" fill="${c.accent}" opacity=".7"/></g>`);
+      parts.push(cracks);
+    }
+    const cls = `cq-boss ${dead ? 'is-defeated' : ''} phase-${phase}`;
+    return `<svg class="${cls}" viewBox="0 0 200 160" width="${size}" height="${Math.round(size * 0.8)}" role="img" aria-label="${(opts.title || id).replace(/"/g, '&quot;')}">${parts.join('')}</svg>`;
+  }
+  /** Battle effect for an attack (projector raid). kind: archetype; big: a Power Surge version. */
+  function attackFx(kind, big) {
+    const s = big ? 2.5 : 1.6;
+    const svg = (w, body) => `<svg viewBox="0 0 60 60" width="${Math.round(w * s)}" height="${Math.round(w * s)}" aria-hidden="true">${body}</svg>`;
+    switch (kind) {
+      case 'mage': return svg(70, `<defs><radialGradient id="fxo"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#ffd166"/><stop offset="1" stop-color="#ff5d2e" stop-opacity="0"/></radialGradient></defs><circle cx="30" cy="30" r="28" fill="url(#fxo)"/><circle cx="30" cy="30" r="9" fill="#fff"/>`);
+      case 'ranger': return svg(80, `<path d="M4 30 H48" stroke="#8a5a2b" stroke-width="4"/><path d="M44 22 L58 30 L44 38 Z" fill="#cfd8ea" stroke="#5f6b80"/><path d="M4 24 L12 30 L4 36" stroke="#5fe08a" stroke-width="4" fill="none"/>`);
+      case 'healer': return svg(64, `<path d="M30 52 C6 36 10 12 30 22 C50 12 54 36 30 52 Z" fill="#ff8fd0" stroke="#fff" stroke-width="3"/><circle cx="30" cy="30" r="29" fill="none" stroke="#fff3a8" stroke-width="3" opacity=".7"/>`);
+      case 'inventor': return svg(60, `<circle cx="30" cy="30" r="16" fill="none" stroke="#ffc46b" stroke-width="10" stroke-dasharray="7 5"/><circle cx="30" cy="30" r="6" fill="#3fe0d0"/>`);
+      case 'brawler': return svg(80, `<circle cx="30" cy="30" r="24" fill="none" stroke="#ff8a3d" stroke-width="6"/><circle cx="30" cy="30" r="14" fill="none" stroke="#ffe14d" stroke-width="4"/>`);
+      default: return svg(90, `<path d="M8 50 Q30 4 54 12 Q34 18 14 54 Z" fill="#fff" opacity=".95"/><path d="M14 46 Q32 12 50 16" stroke="#9fe8ff" stroke-width="3" fill="none"/>`); // knight slash
+    }
+  }
+  function impactFx(big) {
+    const n = big ? 12 : 8;
+    const rays = Array.from({ length: n }, (_, i) => `<path d="M50 50 L${(50 + Math.cos((i / n) * 6.283) * 46).toFixed(1)} ${(50 + Math.sin((i / n) * 6.283) * 46).toFixed(1)}" stroke="${big ? '#ffd166' : '#fff'}" stroke-width="${big ? 6 : 4}" stroke-linecap="round"/>`).join('');
+    return `<svg viewBox="0 0 100 100" width="${big ? 260 : 160}" height="${big ? 260 : 160}" aria-hidden="true"><circle cx="50" cy="50" r="22" fill="${big ? '#ffd166' : '#fff'}" opacity=".85"/>${rays}</svg>`;
+  }
+
+  function trophy(id, size) {
+    const c = BOSS_COLORS[id] || BOSS_COLORS.kraken;
+    return `<svg class="ic" viewBox="0 0 24 24" width="${size || 18}" height="${size || 18}" aria-hidden="true"><path d="M7 3h10v4a5 5 0 0 1-10 0z" fill="${GOLD}" stroke="#b8860b"/><path d="M7 5H4a3 3 0 0 0 3 4M17 5h3a3 3 0 0 1-3 4" fill="none" stroke="#b8860b" stroke-width="1.5"/><rect x="10.5" y="12" width="3" height="5" fill="#b8860b"/><rect x="7" y="17" width="10" height="3" rx="1" fill="${c.body}"/></svg>`;
+  }
+
+  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, HAIR_STYLES, lookOf, character, pet, PETS, boss, trophy, attackFx, impactFx, BOSS_COLORS, coin, xpGem, badge, levelShield, star };
 })(window);
