@@ -687,3 +687,5 @@ body:not(.mode-display) :is(.hero-card:hover, .modal, .person:hover) .cq-wobble 
 .d-member { position: relative; }
 .d-mpet { position: absolute; left: 50%; margin-left: 12px; top: 46px; }
 .notice.good { background: var(--green-soft); border-color: #a8dfc0; color: #137a47; }
+.look-row { width: 100%; gap: 8px; text-align: left; }
+.look-select { min-width: 96px; }

@@ -19,18 +19,56 @@
   const GOLD = '#f5c542';
   let uid = 0;
 
-  function hairBack(style, color) {
-    if (style === 1) return `<path d="M33 52 Q30 90 40 96 L80 96 Q90 90 87 52 Z" fill="${color}"/>`;
-    return '';
+  // ---- Looks: girl / boy (teacher-set per pupil), four hair styles each -------------
+  // Girls: longer hair that stays visible under every hat (it frames the face), lashes, pink lips,
+  // a hair clip and a skirt. Boys: short hair styles and trousers. Pupils without a saved look fall
+  // back to their old hair style (long hair / buns read as a girl), so nothing changes until set.
+  const HAIR_STYLES = {
+    girl: ['Long hair', 'Pigtails', 'Ponytail', 'Long hair with bow'],
+    boy: ['Short hair', 'Side part', 'Curly', 'Spiky'],
+  };
+  function lookOf(s) {
+    if (s.look === 'girl' || s.look === 'boy') return s.look;
+    return s.hairStyle === 1 || s.hairStyle === 2 ? 'girl' : 'boy';
   }
-  function hairFront(style, color) {
+  function hairBack(look, style, color) {
+    if (look !== 'girl') return '';
+    switch (style % 4) {
+      case 1: // pigtails, with ties
+        return `<path d="M34 50 Q18 64 20 96 Q26 100 30 92 Q30 72 38 60 Z M86 50 Q102 64 100 96 Q94 100 90 92 Q90 72 82 60 Z" fill="${color}"/>`
+          + `<circle cx="31" cy="60" r="3.2" fill="#ff5d8f"/><circle cx="89" cy="60" r="3.2" fill="#ff5d8f"/>`;
+      case 2: // high ponytail
+        return `<path d="M30 52 Q28 76 36 88 L84 88 Q92 76 90 52 Z" fill="${color}"/>`
+          + `<path d="M78 30 Q104 34 100 70 Q98 92 90 100 Q92 78 86 58 Q84 44 76 38 Z" fill="${color}"/><circle cx="79" cy="33" r="3" fill="#ff5d8f"/>`;
+      default: // long hair to the shoulders (0), long hair with bow (3)
+        return `<path d="M30 50 Q24 92 32 106 Q60 114 88 106 Q96 92 90 50 Z" fill="${color}"/>`;
+    }
+  }
+  function hairFront(look, style, color) {
+    if (look === 'girl') {
+      // Fringe + side locks in front of the face: visible even under helmets and hoods.
+      const fringe = `<path d="M33 56 Q34 28 60 27 Q86 28 87 56 Q84 45 76 41 Q71 49 62 43 Q55 50 46 42 Q37 46 33 56 Z" fill="${color}"/>`;
+      const locks = `<path d="M33 50 Q28 68 34 84 Q38 72 39 58 Z M87 50 Q92 68 86 84 Q82 72 81 58 Z" fill="${color}"/>`;
+      return fringe + locks;
+    }
     const cap = `<path d="M33 56 Q34 28 60 27 Q86 28 87 56 Q80 44 66 42 Q62 48 52 44 Q40 46 33 56 Z" fill="${color}"/>`;
-    if (style === 2) return `<circle cx="34" cy="36" r="11" fill="${color}"/><circle cx="86" cy="36" r="11" fill="${color}"/>` + cap;
-    if (style === 3) return `<path d="M33 56 L30 38 L40 42 L42 26 L52 36 L60 22 L68 36 L78 26 L80 42 L90 38 L87 56 Q76 44 60 44 Q44 44 33 56 Z" fill="${color}"/>`;
-    return cap;
+    switch (style % 4) {
+      case 1: return `<path d="M33 54 Q33 28 60 27 Q87 28 87 54 Q82 42 68 40 Q56 40 46 36 Q38 42 33 54 Z" fill="${color}"/><path d="M46 36 Q52 32 60 31" stroke="#fff" stroke-opacity=".25" stroke-width="1.5" fill="none"/>`;
+      case 2: return [36, 44, 52, 60, 68, 76, 84].map((x, i) => `<circle cx="${x}" cy="${i % 2 ? 31 : 35}" r="7" fill="${color}"/>`).join('') + `<path d="M33 50 Q34 36 44 36 L76 36 Q86 36 87 50 Q80 42 60 42 Q40 42 33 50 Z" fill="${color}"/>`;
+      case 3: return `<path d="M33 56 L30 38 L40 42 L42 26 L52 36 L60 22 L68 36 L78 26 L80 42 L90 38 L87 56 Q76 44 60 44 Q44 44 33 56 Z" fill="${color}"/>`;
+      default: return cap;
+    }
+  }
+  function girlFace() {
+    return `<path d="M47.4 57 l-3.2 -2.2 M48.3 55.9 l-2 -3.1 M72.6 57 l3.2 -2.2 M71.7 55.9 l2 -3.1" stroke="#2b2140" stroke-width="1.4" stroke-linecap="round"/>`
+      + `<path d="M55.5 68 Q60 73.5 64.5 68 Q60 70 55.5 68 Z" fill="#e8587a" stroke="#c23d62" stroke-width=".8"/>`;
+  }
+  function hairClip(style, c) {
+    if (style % 4 === 3) return `<path d="M86 58 l-7 -5 v10 z M86 58 l7 -5 v10 z" fill="${c.pop}"/><circle cx="86" cy="58" r="2.6" fill="#fff" opacity=".8"/>`;
+    return `<g transform="translate(84 60)">${[0, 72, 144, 216, 288].map((a) => `<circle cx="${(Math.cos(a * Math.PI / 180) * 3).toFixed(1)}" cy="${(Math.sin(a * Math.PI / 180) * 3).toFixed(1)}" r="2.4" fill="${c.pop}"/>`).join('')}<circle r="1.8" fill="#fff3a8"/></g>`;
   }
 
-  function hat(arch, c, level) {
+  function hat(arch, c, level, girl) {
     const lvl5 = level >= 5;
     switch (arch) {
       case 'knight':
@@ -46,6 +84,11 @@
         return `<path d="M32 44 Q60 14 88 40 L92 46 Q60 34 30 48 Z" fill="${c.main}"/>
           <path d="M80 36 Q98 20 104 6 Q96 26 84 40 Z" fill="${lvl5 ? c.pop : c.accent}"/>`;
       case 'healer':
+        if (!girl) { // boys: a medic headband with a green cross instead of the flower crown
+          return `<path d="M33 46 Q60 36 87 46 L87 53 Q60 43 33 53 Z" fill="#fff" stroke="${c.dark}" stroke-width="1.5"/>`
+            + `<rect x="56.5" y="39" width="7" height="13" rx="1.5" fill="${c.pop}"/><rect x="53.5" y="42" width="13" height="7" rx="1.5" fill="${c.pop}"/>`
+            + (lvl5 ? `<ellipse cx="60" cy="24" rx="16" ry="4" fill="none" stroke="${GOLD}" stroke-width="2.5"/>` : '');
+        }
         return [40, 50, 60, 70, 80].map((x, i) =>
           `<circle cx="${x}" cy="${i === 2 ? 30 : 33 + Math.abs(i - 2)}" r="${i === 2 ? 6 : 4.5}" fill="${i % 2 ? c.accent : c.main}" stroke="${c.dark}" stroke-width="1.2"/>`).join('')
           + (lvl5 ? `<ellipse cx="60" cy="18" rx="16" ry="4" fill="none" stroke="${GOLD}" stroke-width="2.5"/>` : '');
@@ -271,6 +314,8 @@
     const id = 'cq' + (++uid);
     const scale = level >= 7 ? 1 : level >= 5 ? 0.96 : level >= 3 ? 0.91 : 0.86;
     const L = (n) => level >= n;
+    const look = lookOf(s);
+    const girl = look === 'girl';
     const parts = [];
 
     parts.push(`<defs>
@@ -289,13 +334,16 @@
       parts.push(wing + `<g transform="translate(120 0) scale(-1 1)">${wing}</g>`);
     }
     if (L(3)) parts.push(`<path d="M42 80 Q60 74 78 80 L88 134 Q60 140 32 134 Z" fill="${c.dark}"/>`);
-    parts.push(hairBack(s.hairStyle, s.hair));
-    // legs + boots
-    parts.push(`<rect x="47" y="112" width="11" height="22" rx="4" fill="#3b3355"/><rect x="62" y="112" width="11" height="22" rx="4" fill="#3b3355"/>
-      <ellipse cx="52" cy="134" rx="8" ry="5" fill="${L(5) ? c.dark : '#6b4a2b'}"/><ellipse cx="68" cy="134" rx="8" ry="5" fill="${L(5) ? c.dark : '#6b4a2b'}"/>`);
+    parts.push(hairBack(look, s.hairStyle || 0, s.hair));
+    // legs + boots (girls: slimmer legs under a skirt)
+    parts.push(girl
+      ? `<rect x="48.5" y="116" width="9" height="18" rx="4" fill="${skin}"/><rect x="62.5" y="116" width="9" height="18" rx="4" fill="${skin}"/>`
+      : `<rect x="47" y="112" width="11" height="22" rx="4" fill="#3b3355"/><rect x="62" y="112" width="11" height="22" rx="4" fill="#3b3355"/>`);
+    parts.push(`<ellipse cx="52" cy="134" rx="8" ry="5" fill="${L(5) ? c.dark : '#6b4a2b'}"/><ellipse cx="68" cy="134" rx="8" ry="5" fill="${L(5) ? c.dark : '#6b4a2b'}"/>`);
     // arms + body
     parts.push(`<ellipse cx="37" cy="98" rx="6.5" ry="13" fill="${c.main}" transform="rotate(12 37 98)"/><ellipse cx="83" cy="98" rx="6.5" ry="13" fill="${c.main}" transform="rotate(-12 83 98)"/>
       <path d="M40 84 Q60 75 80 84 L84 118 Q60 127 36 118 Z" fill="url(#${id}b)"/>`);
+    if (girl) parts.push(`<path d="M39 104 L81 104 L92 127 Q60 136 28 127 Z" fill="url(#${id}b)"/><path d="M29 126.5 Q60 135 91 126.5" stroke="${c.accent}" stroke-width="2.6" fill="none"/>`);
     if (L(5)) parts.push(`<path d="M46 86 Q60 80 74 86 L75 106 Q60 113 45 106 Z" fill="${c.accent}" stroke="${c.dark}" stroke-width="1.5"/><path d="M52 88 Q56 86 58 92" stroke="#fff" stroke-width="2" opacity=".7" fill="none"/>`);
     if (L(4)) parts.push(`<rect x="37" y="108" width="46" height="6" rx="2" fill="${GOLD}"/><rect x="56" y="106.5" width="8" height="9" rx="1.5" fill="#fff3c4" stroke="${GOLD}"/>`);
     if (L(6)) parts.push(`<ellipse cx="40" cy="85" rx="10" ry="7" fill="${c.accent}" stroke="${c.dark}" stroke-width="2"/><ellipse cx="80" cy="85" rx="10" ry="7" fill="${c.accent}" stroke="${c.dark}" stroke-width="2"/>`);
@@ -303,12 +351,14 @@
     parts.push(`<circle cx="36" cy="110" r="5" fill="${skin}"/><circle cx="84" cy="110" r="5" fill="${skin}"/>`);
     // head
     parts.push(`<circle cx="60" cy="56" r="26" fill="${skin}"/>`);
-    parts.push(hairFront(s.hairStyle, s.hair));
+    parts.push(hairFront(look, s.hairStyle || 0, s.hair));
     parts.push(`<ellipse cx="50.5" cy="60" rx="3.3" ry="4.3" fill="#2b2140"/><ellipse cx="69.5" cy="60" rx="3.3" ry="4.3" fill="#2b2140"/>
       <circle cx="51.6" cy="58.4" r="1.3" fill="#fff"/><circle cx="70.6" cy="58.4" r="1.3" fill="#fff"/>
       <ellipse cx="44" cy="67" rx="4" ry="2.4" fill="#ff7a8a" opacity=".35"/><ellipse cx="76" cy="67" rx="4" ry="2.4" fill="#ff7a8a" opacity=".35"/>
-      <path d="M55 68 Q60 73 65 68" stroke="#2b2140" stroke-width="2" fill="none" stroke-linecap="round"/>`);
-    parts.push(hat(s.archetype, c, level));
+      ${girl ? '' : '<path d="M55 68 Q60 73 65 68" stroke="#2b2140" stroke-width="2" fill="none" stroke-linecap="round"/>'}`);
+    if (girl) parts.push(girlFace());
+    parts.push(hat(s.archetype, c, level, girl));
+    if (girl) parts.push(hairClip(s.hairStyle || 0, c));
     if (L(10) && s.archetype !== 'mage') {
       parts.push(`<path d="M44 22 L48 8 L54 17 L60 4 L66 17 L72 8 L76 22 Z" fill="${GOLD}" stroke="#b8860b" stroke-width="1.5"/><circle cx="60" cy="15" r="2.4" fill="${c.pop}"/>`);
     }
@@ -349,5 +399,5 @@
       <text x="17" y="20" text-anchor="middle" dominant-baseline="central" font-family="Fredoka, Nunito, sans-serif" font-weight="700" font-size="${level >= 10 ? 13 : 15}" fill="${legend ? '#3b2f7a' : '#fff'}">${level}</text></svg>`;
   }
 
-  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, character, pet, PETS, coin, xpGem, badge, levelShield, star };
+  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, HAIR_STYLES, lookOf, character, pet, PETS, coin, xpGem, badge, levelShield, star };
 })(window);

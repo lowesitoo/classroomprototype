@@ -13,7 +13,7 @@ for (const p of pub) {
   if (p.provider !== 'github') problems.push('build.publish provider must be "github".');
   if (!p.owner || /REPLACE|example/i.test(p.owner)) problems.push('build.publish owner is still a placeholder: set it to the GitHub account that owns the releases repository.');
   if (!p.repo || /REPLACE|example/i.test(p.repo)) problems.push('build.publish repo is not set.');
-  if (p.releaseType !== 'release') problems.push('build.publish releaseType must be "release" (drafts are invisible to the updater).');
+  if (p.releaseType !== 'draft') problems.push('build.publish releaseType must be "draft": files upload to a hidden draft, and github-release.js finalize publishes it once all are there.');
 }
 if (!/^\d+\.\d+\.\d+$/.test(pkg.version)) problems.push(`version "${pkg.version}" must be x.y.z.`);
 if (!(pkg.dependencies && pkg.dependencies['electron-updater'])) problems.push('electron-updater must be a production dependency.');

@@ -77,6 +77,13 @@
     return Object.assign({}, p, { stage: info.stage, accessories: info.accessories, charm: summary(sid).appearanceLevel >= 8, info });
   }
   const PET_STAGE_NAMES = E.PET.STAGES.map((x) => x.name);
+  /** Look (girl / boy) and hair style pickers; the saved look, or none yet. */
+  function lookSelect(p, attrs) {
+    return `<select ${attrs}><option value="" ${p.look ? '' : 'selected'} disabled>Choose…</option>${['girl', 'boy'].map((l) => `<option value="${l}" ${p.look === l ? 'selected' : ''}>${l === 'girl' ? 'Girl' : 'Boy'}</option>`).join('')}</select>`;
+  }
+  function hairSelect(p, attrs) {
+    return `<select ${attrs}>${A.HAIR_STYLES[A.lookOf(p)].map((n, i) => `<option value="${i}" ${(p.hairStyle || 0) === i ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  }
 
   /** "Aura upgraded" when a level-up crosses into a new aura tier (art.js auraTier). */
   function auraUp(from, to) {
@@ -1012,6 +1019,10 @@
             <div class="m-stats"><span>${xpTag(sm.xp)}</span><span>${goldTag(sm.gold)} gold</span></div>
             <label class="field"><span class="muted small">Character (teacher-assigned)</span>
               <select id="arch-select">${Object.entries(A.ARCH).map(([k, v]) => `<option value="${k}" ${k === s.archetype ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
+            <div class="row look-row">
+              <label class="field"><span class="muted small">Look</span>${lookSelect(s, 'id="look-select"')}</label>
+              <label class="field grow"><span class="muted small">Hair</span>${hairSelect(s, 'id="hair-select"')}</label>
+            </div>
           </div>
           <div class="m-body">
             ${this.petPanel(s, sm)}
@@ -1062,6 +1073,10 @@
           b.disabled = true;
           call('refundPetItem', { requestId: newRequestId(), ledgerId: b.dataset.refund }).then((r) => afterPet(r, 'Purchase undone; gold returned')).catch(() => { b.disabled = false; });
         }));
+        const savePupilLook = (patch) => call('savePupil', { requestId: newRequestId(), pupil: Object.assign({ id: route.arg }, patch) })
+          .then(reloadFromHost).then(() => render({ keepScroll: true })).catch(() => {});
+        $('#look-select').addEventListener('change', (ev) => savePupilLook({ look: ev.target.value, hairStyle: 0 }));
+        $('#hair-select').addEventListener('change', (ev) => savePupilLook({ hairStyle: Number(ev.target.value) }));
         $('#arch-select').addEventListener('change', (ev) => {
           student(route.arg).archetype = ev.target.value;
           call('savePupil', { requestId: newRequestId(), pupil: { id: route.arg, archetype: ev.target.value } })
@@ -1685,6 +1700,10 @@
         if (msg) toast(msg);
       };
       const ov = this.ov;
+      view.querySelectorAll('select[data-look]').forEach((sel) => sel.addEventListener('change', async () => {
+        sel.disabled = true;
+        try { await call('savePupil', { requestId: newRequestId(), pupil: { id: sel.dataset.look, look: sel.value } }); await done('Look saved'); } catch (e) { sel.disabled = false; }
+      }));
       const resetTerms = $('#terms-reset');
       if (resetTerms) resetTerms.addEventListener('click', async () => {
         try { await call('saveTerms', { requestId: newRequestId(), yearId: ov.year.id, reset: true }); await done('DepEd term dates restored'); } catch (e) { /* shown */ }
@@ -1712,7 +1731,7 @@
               manageNote = r.skipped.length ? { classId: selClass(), skipped: r.skipped } : null;
               return done(`${r.added} pupil${r.added === 1 ? '' : 's'} added`);
             }
-            case 'edit-pupil': await call('savePupil', Object.assign(rq, { pupil: { id, firstName: f.firstName, lastName: f.lastName, displayName: f.displayName } })); return done('Pupil saved');
+            case 'edit-pupil': await call('savePupil', Object.assign(rq, { pupil: { id, firstName: f.firstName, lastName: f.lastName, displayName: f.displayName, hairStyle: Number(f.hairStyle) } })); return done('Pupil saved');
             case 'move-pupil': await call('movePupil', Object.assign(rq, { pupilId: id, toClassId: f.toClassId })); return done('Pupil moved. Their earlier results stay with the assessments they were given in.');
             case 'enroll-existing': await call('enrollPupil', Object.assign(rq, { pupilId: f.pupilId, classId: selClass() })); return done('Pupil added to this section');
             default: return undefined;
@@ -2227,15 +2246,18 @@
       <div class="card-head"><h3>${icon('users')} Pupils in ${esc(sel.label)}</h3>
         <span class="muted small">${here.length} pupil${here.length === 1 ? '' : 's'} · one section per pupil per year</span>
         ${here.length ? '<button type="button" class="btn btn-ghost btn-sm" data-csvx="class">Export this section (CSV)</button>' : ''}</div>
-      ${here.length ? `<div class="table-wrap"><table class="table pupil-table"><thead><tr><th>Pupil</th><th>Shown as</th><th>Actions</th></tr></thead><tbody>
+      ${here.some((p) => !p.look) ? `<div class="notice">${icon('users')}<div><strong>Choose each pupil's look (girl or boy)</strong> so their hero looks like them. ${here.filter((p) => !p.look).length} still to choose in the Look column.</div></div>` : ''}
+      ${here.length ? `<div class="table-wrap"><table class="table pupil-table"><thead><tr><th>Pupil</th><th>Look</th><th>Shown as</th><th>Actions</th></tr></thead><tbody>
         ${here.map((p) => `<tr>
           <td><span class="person"><span class="person-art">${A.character(p, summary(p.id).appearanceLevel || 1, { size: 32 })}</span>${esc(p.name)}</span></td>
+          <td>${lookSelect(p, `data-look="${esc(p.id)}" aria-label="Look for ${esc(p.name)}" class="look-select"`)}</td>
           <td>${esc(p.displayName)}</td>
           <td><span class="row-actions left">
             <details class="mini"><summary>Edit</summary><form class="row" data-act="edit-pupil" data-id="${esc(p.id)}">
               <label class="field"><span>First name</span><input name="firstName" maxlength="60" value="${esc(p.firstName)}" required></label>
               <label class="field"><span>Last name</span><input name="lastName" maxlength="60" value="${esc(p.lastName)}"></label>
               <label class="field"><span>Shown on the projector as</span><input name="displayName" maxlength="60" value="${esc(p.displayName)}" required></label>
+              <label class="field"><span>Hair</span>${hairSelect(p, 'name="hairStyle"')}</label>
               <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Save</button></div></form></details>
             ${others.length ? `<details class="mini"><summary>Move</summary><form class="inline-form" data-act="move-pupil" data-id="${esc(p.id)}">
               <select name="toClassId" aria-label="Move to section">${others.map((x) => `<option value="${esc(x.c.id)}">${esc(x.label)}</option>`).join('')}</select>

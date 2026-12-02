@@ -177,9 +177,12 @@ function createWorkspace(db, file) {
   const rosterIds = (classId, yearId) => new Set(q('SELECT pupil_id FROM enrollments WHERE class_id = ? AND year_id = ? AND ended_at IS NULL').all(classId, yearId).map((r) => r.pupil_id));
   const yearPupilIds = (yearId) => new Set(q('SELECT pupil_id FROM enrollments WHERE year_id = ?').all(yearId).map((r) => r.pupil_id));
   const classLabel = (ctx) => ctx.grade_name + (ctx.class_name ? ' · ' + ctx.class_name : '');
+  // Girl / boy look per pupil (teacher-set; drawn by art.js). kv, so the data format is unchanged.
+  const looks = () => kvGet('looks', {});
+  const LOOKS = ['girl', 'boy'];
   function pupilOut(p) {
     return { id: p.id, name: `${p.first_name}${p.last_name ? ' ' + p.last_name : ''}`, firstName: p.first_name, lastName: p.last_name,
-      displayName: p.display_name, archetype: p.archetype, skin: p.skin, hair: p.hair, hairStyle: p.hair_style };
+      displayName: p.display_name, archetype: p.archetype, skin: p.skin, hair: p.hair, hairStyle: p.hair_style, look: looks()[p.id] || null };
   }
   function isReopened(yearId) {
     const last = q('SELECT action FROM year_events WHERE year_id = ? ORDER BY at DESC, rowid DESC LIMIT 1').get(yearId);
@@ -378,7 +381,7 @@ function createWorkspace(db, file) {
       questXp: mine.reduce((n, e) => (isCarry(e) || ledgerTerm(e, dateOf, tv.terms) !== tv.current ? n : n + e.xp), 0),
       display: kvGet('display', DEFAULT_DISPLAY),
       pupils: pupils.map((s) => { const sum = E.studentSummary(st, s.id);
-        return { id: s.id, name: s.name, displayName: s.displayName, archetype: s.archetype, skin: s.skin, hair: s.hair, hairStyle: s.hairStyle,
+        return { id: s.id, name: s.name, displayName: s.displayName, archetype: s.archetype, skin: s.skin, hair: s.hair, hairStyle: s.hairStyle, look: s.look,
           level: sum.level, appearanceLevel: sum.appearanceLevel,
           pet: (() => { const pi = E.petInfo(st, s.id, peaks[s.id]); return { species: pets[s.id].species, name: pets[s.id].name, stage: pi.stage, accessories: pi.accessories, charm: sum.appearanceLevel >= 8 }; })() }; }),
       celebrations,
@@ -787,7 +790,15 @@ function createWorkspace(db, file) {
           archetype: p.archetype !== undefined ? p.archetype : row.archetype,
         };
         need(ARCHETYPES.includes(next.archetype), 'Unknown character type');
-        q('UPDATE pupils SET first_name = ?, last_name = ?, display_name = ?, archetype = ? WHERE id = ?').run(next.first, next.last, next.display, next.archetype, row.id);
+        const hairStyle = p.hairStyle !== undefined ? Number(p.hairStyle) : row.hair_style;
+        need(Number.isInteger(hairStyle) && hairStyle >= 0 && hairStyle <= 3, 'Unknown hair style');
+        q('UPDATE pupils SET first_name = ?, last_name = ?, display_name = ?, archetype = ?, hair_style = ? WHERE id = ?').run(next.first, next.last, next.display, next.archetype, hairStyle, row.id);
+        if (p.look !== undefined) {
+          need(LOOKS.includes(p.look), 'Look must be girl or boy');
+          const all = looks();
+          all[row.id] = p.look;
+          kvSet('looks', all);
+        }
         audit('pupil_edited', null, { pupil: row.id, changes: Object.keys(p).filter((k) => k !== 'id') });
         return { ok: true };
       });
