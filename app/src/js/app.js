@@ -1340,9 +1340,11 @@
     },
 
     /**
-     * Term Boss battle on the projector: an arena where every hero steps up and attacks in their
-     * own style (slash, fireball, arrow, light beam, punch, gear) with damage numbers and skills.
-     * Weaker hits are just as heroic; a Power Surge is the biggest moment of all.
+     * Term Boss battle on the projector, MMORPG-style. Every hero steps up and uses a move of their
+     * character type (normal, critical at 95%+, or a Power Surge super move), with its name called
+     * out; skills show on the field (Rally sparkles, Mark reticle, Guard shield); a combo counter
+     * climbs; the boss flashes on every hit and its HP bar drains with a trail; then the boss strikes
+     * back with its own attack, or falls. Weaker hits look just as heroic.
      * battleId: which battle (null = the latest, or the boss's entrance). onDone runs after closing.
      */
     raid(battleId, onDone) {
@@ -1355,7 +1357,15 @@
       const pupil = (sid) => dd.pupils.find((x) => x.id === sid);
       const PH = E.RAID.PHASES;
       const phaseAt = (left) => (left > (r.hp * 2) / 3 ? 0 : left > r.hp / 3 ? 1 : 2);
-      const MELEE = new Set(['knight', 'brawler']);
+      // [move name, how it travels, effect art]
+      const MOVES = {
+        knight: { normal: [['Sword Slash', 'melee', 'knight']], crit: [['Shield Bash', 'melee', 'bash']], surge: [['Guardian Strike', 'melee', 'knight']] },
+        mage: { normal: [['Fireball', 'proj', 'mage'], ['Ice Shard', 'proj', 'ice']], crit: [['Meteor', 'meteor', 'meteor']], surge: [['Arcane Storm', 'multi', 'mage']] },
+        ranger: { normal: [['Arrow Shot', 'proj', 'ranger']], crit: [['Triple Shot', 'multi', 'ranger']], surge: [['Rain of Arrows', 'rain', 'ranger']] },
+        healer: { normal: [['Light Beam', 'beam', 'healer']], crit: [['Holy Beam', 'beam', 'nova']], surge: [['Holy Nova', 'nova', 'nova']] },
+        brawler: { normal: [['Power Punch', 'melee', 'brawler']], crit: [['Uppercut', 'melee', 'uppercut']], surge: [['Earthquake', 'quake', 'brawler']] },
+        inventor: { normal: [['Gear Toss', 'proj', 'inventor']], crit: [['Rocket', 'proj', 'rocket']], surge: [['Mega Laser', 'laser', 'inventor']] },
+      };
       let bi = battleId ? r.battles.findIndex((b) => b.id === battleId) : r.battles.length - 1;
       let run = 0; // bumps on navigation/close so a running replay stops
       const wait = (ms, id) => new Promise((res) => setTimeout(() => res(id === run), ms));
@@ -1363,7 +1373,7 @@
       const onKey = (ev) => { if (ev.key === 'Escape') close(); };
       document.addEventListener('keydown', onKey);
       cleanups.push(() => { run++; document.removeEventListener('keydown', onKey); });
-      const hpBar = (left) => `<div class="r-hp"><div class="r-hp-fill" style="width:${Math.max(0, Math.round((left / r.hp) * 100))}%"></div><span>${fmt(Math.max(0, left))} / ${fmt(r.hp)} HP</span></div>`;
+      const hpBar = (left) => { const w = Math.max(0, Math.round((left / r.hp) * 100)); return `<div class="r-hp"><div class="r-hp-trail" style="width:${w}%"></div><div class="r-hp-fill" style="width:${w}%"></div><span>${fmt(Math.max(0, left))} / ${fmt(r.hp)} HP</span></div>`; };
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
       const show = async () => {
@@ -1383,76 +1393,156 @@
         const size = n <= 10 ? 116 : n <= 20 ? 86 : n <= 30 ? 68 : 56;
         const heroSlot = (sid, cls) => { const p = pupil(sid); return p ? `<div class="r-hero ${cls || ''}" data-sid="${esc(sid)}">${A.character(p, p.appearanceLevel, { size })}<span>${esc(nm(sid))}</span></div>` : ''; };
         box.innerHTML = `<div class="raid">${head}
-          <div class="r-arena" id="r-arena">
+          <div class="r-arena ${b.resting.length ? 'has-camp' : ''}" id="r-arena">
             <div class="r-party" style="--cols:${Math.ceil(Math.sqrt(Math.max(1, fighters.length) * 1.4))}">${fighters.map((sid) => heroSlot(sid)).join('')}</div>
-            <div class="r-bossbox">${hpBar(b.hpBefore)}<div class="r-boss shield-up" id="r-boss">${A.boss(r.boss.id, { phase: phaseAt(b.hpBefore), size: 380 })}<div class="r-shield"></div></div></div>
+            <div class="r-bossbox">${hpBar(b.hpBefore)}<div class="r-combo" id="r-combo"></div>
+              <div class="r-boss shield-up" id="r-boss">${A.boss(r.boss.id, { phase: phaseAt(b.hpBefore), size: 380 })}<div class="r-shield"></div><div class="r-mark" hidden>◎</div></div></div>
             ${b.resting.length ? `<div class="r-camp"><span>⛺ Resting at camp</span>${b.resting.map((sid) => heroSlot(sid, 'resting')).join('')}</div>` : ''}
             <div class="r-fx" id="r-fx"></div>
           </div>
           <div class="r-banner" id="r-banner">Battle start!</div>
           <div class="r-ticker" id="r-log"></div></div>`;
         bind();
-        const arena = $('#r-arena', box), fx = $('#r-fx', box), banner = $('#r-banner', box), log = $('#r-log', box);
+        const arena = $('#r-arena', box), fx = $('#r-fx', box), banner = $('#r-banner', box), log = $('#r-log', box), comboEl = $('#r-combo', box);
         const bossEl = () => $('#r-boss', box);
         const center = (el) => { const a = arena.getBoundingClientRect(), e = el.getBoundingClientRect(); return { x: e.left - a.left + e.width / 2, y: e.top - a.top + e.height / 2 }; };
         const spawn = (html, x, y, cls) => { const el = document.createElement('div'); el.className = 'r-fxel ' + (cls || ''); el.innerHTML = html; el.style.left = x + 'px'; el.style.top = y + 'px'; fx.appendChild(el); return el; };
+        const gone = (el, ms) => setTimeout(() => el.remove(), ms);
         const say = (text, cls) => { banner.className = 'r-banner ' + (cls || ''); banner.textContent = text; };
-        const speed = reduced ? 0.3 : Math.max(0.45, Math.min(1, 16 / Math.max(1, b.hits.length)));
+        const setHp = (left) => {
+          const w = Math.max(0, Math.round((left / r.hp) * 100)) + '%';
+          const bar = $('.r-hp', box);
+          bar.querySelector('.r-hp-fill').style.width = w;
+          bar.querySelector('.r-hp-trail').style.width = w; // the trail follows after a delay (CSS)
+          bar.querySelector('span').textContent = left <= 0 ? 'DEFEATED!' : `${fmt(left)} / ${fmt(r.hp)} HP`;
+        };
+        const speed = reduced ? 0.3 : Math.max(0.5, Math.min(1, 16 / Math.max(1, b.hits.length)));
+        const fly = (art, from, to, ms, cls, rot) => {
+          const el = spawn(`<div style="transform:rotate(${rot || 0}deg)">${art}</div>`, from.x, from.y, 'r-proj ' + (cls || ''));
+          return el.animate([{ transform: 'translate(-50%,-50%) scale(.6)' }, { transform: `translate(calc(-50% + ${to.x - from.x}px), calc(-50% + ${to.y - from.y}px)) scale(1)` }],
+            { duration: ms, easing: 'ease-in', fill: 'forwards' }).finished.then(() => el.remove());
+        };
+        const beam = (from, to, color, thick, hold) => {
+          const len = Math.hypot(to.x - from.x, to.y - from.y), ang = Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI;
+          const el = spawn('', from.x, from.y, 'r-beam');
+          Object.assign(el.style, { width: len + 'px', height: thick + 'px', background: color, transform: `translate(0,-50%) rotate(${ang}deg)` });
+          el.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: 180, fill: 'forwards' });
+          return new Promise((res) => setTimeout(() => { el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 250, fill: 'forwards' }); gone(el, 260); res(); }, 180 + hold));
+        };
+        let combo = 0, guardSeen = false;
         if (!(await wait(700, id))) return;
 
         // Shield: breaks when most of the class passed; otherwise it holds, but every hit still counts.
         if (b.shieldBreak) {
           say('🛡 Most of the class passed: the SHIELD BREAKS! Everyone hits ×1.25', 'good');
           const bc = center(bossEl());
-          for (let i = 0; i < 10; i++) {
+          for (let i = 0; i < 12; i++) {
             const shard = spawn('<i></i>', bc.x, bc.y, 'r-shard');
-            const ang = (i / 10) * Math.PI * 2;
-            shard.animate([{ transform: 'translate(-50%,-50%)', opacity: 1 }, { transform: `translate(${Math.cos(ang) * 220 - 50}%, ${Math.sin(ang) * 220 - 50}%) rotate(${i * 50}deg)`, opacity: 0 }], { duration: 900, easing: 'ease-out', fill: 'forwards' });
+            const ang = (i / 12) * Math.PI * 2;
+            shard.animate([{ transform: 'translate(-50%,-50%)', opacity: 1 }, { transform: `translate(${Math.cos(ang) * 240 - 50}%, ${Math.sin(ang) * 240 - 50}%) rotate(${i * 50}deg)`, opacity: 0 }], { duration: 900, easing: 'ease-out', fill: 'forwards' });
+            gone(shard, 950);
           }
           bossEl().classList.replace('shield-up', 'shield-broken');
         } else say('The shield holds… but every hit still counts!');
         if (!(await wait(1300, id))) return;
 
-        let left = b.hpBefore, curPhase = phaseAt(b.hpBefore);
+        let left = b.hpBefore, curPhase = phaseAt(b.hpBefore), moveNo = 0;
         for (const h of b.hits) {
           const p = pupil(h.sid);
           const heroEl = box.querySelector(`.r-hero[data-sid="${CSS.escape(h.sid)}"]`);
           if (!heroEl) continue;
-          const arch = (p && p.archetype) || 'knight';
+          const arch = MOVES[p && p.archetype] ? p.archetype : 'knight';
+          const tier = h.surge ? 'surge' : h.crit ? 'crit' : 'normal';
+          const opts = MOVES[arch][tier];
+          const [moveName, kind, art] = opts[moveNo++ % opts.length];
           const big = h.surge;
-          if (big) { say(`⚡ POWER SURGE! ${nm(h.sid)} beat their last exam!`, 'surge'); heroEl.classList.add('surging'); if (!(await wait(700, id))) return; }
-          else if (h.crit) say(`💥 ${nm(h.sid)}: CRITICAL HIT!`, 'crit');
-          else say(`${nm(h.sid)} attacks!`);
+          if (big) { say(`⚡ POWER SURGE! ${nm(h.sid)} beat their last result!`, 'surge'); heroEl.classList.add('surging'); if (!(await wait(650, id))) return; }
+          else say(`${nm(h.sid)} uses ${moveName}!`, h.crit ? 'crit' : '');
           heroEl.classList.add('attacking');
-          h.skills.forEach((k, i) => { const hc = center(heroEl); const tag = spawn(`<b>${esc(k)}</b>`, hc.x, Math.max(18 + i * 26, hc.y - size * 0.7 - i * 22), 'r-skilltag'); setTimeout(() => tag.remove(), 1400); });
           const from = center(heroEl), to = center(bossEl());
-          if (MELEE.has(arch)) {
-            // Charge in, strike, come back.
-            await heroEl.animate([{ transform: 'translate(0,0)' }, { transform: `translate(${to.x - from.x - 120}px, ${to.y - from.y}px) scale(1.25)` }], { duration: 260 * speed + 120, easing: 'ease-in', fill: 'forwards' }).finished;
-            const slash = spawn(A.attackFx(arch, big), to.x - 40, to.y, 'r-slash');
-            setTimeout(() => slash.remove(), 450);
-          } else {
-            const proj = spawn(A.attackFx(arch, big), from.x, from.y, 'r-proj ' + arch);
-            await proj.animate([{ transform: 'translate(-50%,-50%) scale(.6)' }, { transform: `translate(calc(-50% + ${to.x - from.x}px), calc(-50% + ${to.y - from.y}px)) scale(1)` }],
-              { duration: (big ? 700 : 420) * speed + 80, easing: arch === 'healer' ? 'ease-in-out' : 'ease-in', fill: 'forwards' }).finished;
-            proj.remove();
+          const callout = spawn(`<b>${esc(moveName)}${big ? '!!' : '!'}</b>`, from.x, Math.max(48, from.y - size * 0.75), 'r-callout' + (big ? ' big' : h.crit ? ' crit' : ''));
+          gone(callout, 1300);
+          h.skills.forEach((k, i) => { const tag = spawn(`<b>${esc(k)}</b>`, from.x + 70, Math.max(18 + i * 26, from.y - size * 0.4 + i * 24), 'r-skilltag'); gone(tag, 1500); });
+          const t = (ms) => ms * speed + 60;
+
+          // The move itself.
+          if (kind === 'melee') {
+            await heroEl.animate([{ transform: 'translate(0,0)' }, { transform: `translate(${to.x - from.x - 130}px, ${to.y - from.y}px) scale(${big ? 1.4 : 1.25})` }], { duration: t(big ? 420 : 280), easing: 'ease-in', fill: 'forwards' }).finished;
+            const sl = spawn(A.attackFx(art, big || h.crit), to.x - 40, to.y, art === 'uppercut' ? 'r-uppercut' : 'r-slash'); gone(sl, 500);
+          } else if (kind === 'proj') {
+            await fly(A.attackFx(art, big), from, to, t(art === 'rocket' ? 520 : 420), art);
+          } else if (kind === 'multi') {
+            const k = big ? 5 : 3;
+            const shots = [];
+            for (let i = 0; i < k; i++) { shots.push(fly(A.attackFx(art, false), { x: from.x, y: from.y + (i - (k - 1) / 2) * 26 }, { x: to.x + (i - (k - 1) / 2) * 24, y: to.y + (i - (k - 1) / 2) * 20 }, t(380), art)); await wait(110 * speed, id); }
+            await Promise.all(shots);
+          } else if (kind === 'rain') {
+            const drops = [];
+            for (let i = 0; i < 9; i++) { const x = to.x + (i - 4) * 34; drops.push(fly(A.attackFx(art, false), { x, y: -30 }, { x: x + 10, y: to.y + ((i % 3) - 1) * 30 }, t(460), art, 90)); await wait(70 * speed, id); }
+            await Promise.all(drops);
+          } else if (kind === 'meteor') {
+            await fly(A.attackFx(art, true), { x: to.x - 320, y: -60 }, to, t(620), 'meteor');
+          } else if (kind === 'beam') {
+            await beam(from, to, art === 'nova' ? 'linear-gradient(90deg,#fff,#ffd166,#ff8fd0)' : 'linear-gradient(90deg,#fff3a8,#ff8fd0)', h.crit ? 26 : 16, t(260));
+          } else if (kind === 'nova') {
+            const ring = spawn(A.attackFx('nova', true), from.x, from.y, 'r-nova'); gone(ring, 700);
+            await beam(from, to, 'linear-gradient(90deg,#fff,#fff3a8,#ff8fd0)', 34, t(420));
+          } else if (kind === 'laser') {
+            arena.classList.add('r-shake');
+            await beam(from, to, 'linear-gradient(90deg,#7ff3ff,#fff,#3fe0d0)', 40, t(700));
+            arena.classList.remove('r-shake');
+          } else if (kind === 'quake') {
+            await heroEl.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-60px) scale(1.3)' }, { transform: 'translateY(0) scale(1.3)' }], { duration: t(520), easing: 'ease-in', fill: 'forwards' }).finished;
+            arena.classList.add('r-quake'); setTimeout(() => arena.classList.remove('r-quake'), 700);
+            const crack = spawn('<svg viewBox="0 0 300 40" width="420" height="56"><path d="M0 20 L40 14 L70 26 L110 10 L150 28 L190 12 L230 26 L270 14 L300 20" stroke="#ffd166" stroke-width="5" fill="none"/></svg>', to.x, to.y + 150, 'r-crack'); gone(crack, 1200);
           }
-          // Impact: burst, shake, damage number, HP drops.
-          const boom = spawn(A.impactFx(big || h.crit), to.x, to.y, 'r-impact');
-          setTimeout(() => boom.remove(), 500);
-          const bel = bossEl(); bel.classList.remove('hit'); void bel.offsetWidth; bel.classList.add('hit');
-          const num = spawn(`${showNums ? `−${fmt(h.damage)}` : 'HIT!'}${h.crit ? '<small>CRITICAL!</small>' : ''}${big ? '<small>POWER SURGE!</small>' : ''}`, to.x + (Math.random() * 120 - 60), to.y - 60, 'r-num' + (big ? ' surge' : h.crit ? ' crit' : ''));
-          setTimeout(() => num.remove(), 1300);
+
+          // Impact: burst, white flash, shake, damage number, HP drains with a trail.
+          const boom = spawn(A.impactFx(big || h.crit), to.x, to.y, 'r-impact'); gone(boom, 520);
+          const bel = bossEl(); bel.classList.remove('hit', 'flash'); void bel.offsetWidth; bel.classList.add('hit', 'flash'); setTimeout(() => bel.classList.remove('flash'), 140);
+          const num = spawn(`${showNums ? `−${fmt(h.damage)}` : 'HIT!'}${h.crit ? '<small>CRITICAL!</small>' : ''}${big ? '<small>POWER SURGE!</small>' : ''}`, to.x + (Math.random() * 140 - 70), to.y - 70, 'r-num' + (big ? ' surge' : h.crit ? ' crit' : ''));
+          gone(num, 1300);
+          combo++;
+          comboEl.innerHTML = combo >= 2 ? `Combo <b>×${combo}</b>` : '';
+          comboEl.classList.remove('bump'); void comboEl.offsetWidth; comboEl.classList.add('bump');
           left -= h.damage;
-          $('.r-hp', box).outerHTML = hpBar(Math.max(b.hpAfter, left));
+          setHp(Math.max(b.hpAfter, left));
+
+          // Skills on the field.
+          if (h.skills.includes('Rally')) {
+            b.hits.filter((x) => x.skills.includes('Rallied')).forEach((x) => {
+              const el = box.querySelector(`.r-hero[data-sid="${CSS.escape(x.sid)}"]`);
+              if (el) { const c = center(el); const sp = spawn('✚ ✦ ✚', c.x, c.y - 10, 'r-heal'); gone(sp, 1200); }
+            });
+            say(`💚 ${nm(h.sid)}'s Rally lifts classmates!`, 'good');
+          }
+          if (h.skills.includes('Mark')) { const m = bel.querySelector('.r-mark'); if (m && m.hidden) { m.hidden = false; m.classList.add('marking'); } }
+          if (h.skills.includes('Guard') && !guardSeen) {
+            guardSeen = true;
+            const pc = center($('.r-party', box));
+            const sh = spawn('<div class="r-bubble"></div>', pc.x, pc.y, 'r-guard'); gone(sh, 1100);
+            say(`🛡 ${nm(h.sid)} raises a Guard for the whole party!`, 'good');
+          }
           const ph = phaseAt(Math.max(b.hpAfter, left));
-          if (ph !== curPhase && !(b.finalBlow && left <= 0)) { curPhase = ph; bel.querySelector('svg').outerHTML = A.boss(r.boss.id, { phase: ph, size: 380 }); say(`The ${r.boss.name} is ${PH[ph].toLowerCase()}!`, 'crit'); }
+          if (ph !== curPhase && !(b.finalBlow && left <= 0)) {
+            curPhase = ph;
+            bel.querySelector('svg').outerHTML = A.boss(r.boss.id, { phase: ph, size: 380 });
+            say(`The ${r.boss.name} is ${PH[ph].toLowerCase()}!`, 'crit');
+          }
           const li = document.createElement('span');
           li.className = 'r-tick' + (big ? ' surge' : h.crit ? ' crit' : '');
-          li.textContent = `${nm(h.sid)} ${showNums ? '−' + fmt(h.damage) : 'hit'}${h.skills.length ? ' · ' + h.skills.join(', ') : ''}`;
+          li.textContent = `${nm(h.sid)}: ${moveName} ${showNums ? '−' + fmt(h.damage) : ''}${h.skills.length ? ' · ' + h.skills.join(', ') : ''}`;
           log.prepend(li);
-          if (MELEE.has(arch)) heroEl.animate([{ transform: `translate(${to.x - from.x - 120}px, ${to.y - from.y}px) scale(1.25)` }, { transform: 'translate(0,0)' }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
-          if (!(await wait((big ? 1300 : h.crit ? 650 : 330) * speed, id))) return;
+          if (kind === 'melee' || kind === 'quake') heroEl.animate([{ transform: kind === 'melee' ? `translate(${to.x - from.x - 130}px, ${to.y - from.y}px) scale(1.25)` : 'scale(1.3)' }, { transform: 'translate(0,0)' }], { duration: 260, easing: 'ease-out', fill: 'forwards' });
+          if (b.finalBlow && left <= 0) {
+            const fb = spawn(`<b>FINAL BLOW!</b>`, from.x, Math.max(48, from.y - size * 0.75 - 40), 'r-callout big'); gone(fb, 1800);
+            say(`💥 FINAL BLOW by ${nm(h.sid)}!`, 'surge');
+            if (!(await wait(1300, id))) return;
+            heroEl.classList.remove('attacking', 'surging');
+            box.querySelectorAll('.r-party .r-hero').forEach((el, i) => el.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-28px)' }, { transform: 'translateY(0)' }], { duration: 520, delay: i * 40, iterations: 3 }));
+            break;
+          }
+          if (!(await wait((big ? 1200 : h.crit ? 600 : 300) * speed, id))) return;
           heroEl.classList.remove('attacking', 'surging');
         }
 
@@ -1463,21 +1553,29 @@
           await wait(900, id);
           bel.innerHTML = A.boss(r.boss.id, { defeated: true, size: 380 });
           const bc = center(bel);
-          for (let i = 0; i < 24; i++) {
-            const loot = spawn(i % 6 === 0 ? A.trophy(r.boss.id, 34) : A.star(12, 12, 11, ['#ffd166', '#ff8fd0', '#7ff3ff', '#5fe08a'][i % 4]).replace('<polygon', '<svg viewBox="0 0 24 24" width="22" height="22"><polygon') + '</svg>', bc.x + (Math.random() * 500 - 250), -20, 'r-loot');
+          for (let i = 0; i < 26; i++) {
+            const loot = spawn(i % 6 === 0 ? A.trophy(r.boss.id, 34) : A.star(12, 12, 11, ['#ffd166', '#ff8fd0', '#7ff3ff', '#5fe08a'][i % 4]).replace('<polygon', '<svg viewBox="0 0 24 24" width="22" height="22"><polygon') + '</svg>', bc.x + (Math.random() * 520 - 260), -20, 'r-loot');
             loot.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: `translateY(${arena.clientHeight}px) rotate(${Math.random() * 360}deg)`, opacity: 0.2 }], { duration: 1800 + Math.random() * 1200, delay: Math.random() * 600, easing: 'ease-in', fill: 'forwards' });
           }
           log.insertAdjacentHTML('afterbegin', `<span class="r-tick surge">Every pet earns the ${esc(r.boss.name)} trophy and ${E.RAID.LOOT.defeat + 2 * E.RAID.LOOT.phase} snacks!</span>`);
         } else {
           say(`${showNums ? `Together: −${fmt(b.total)} damage!` : 'What a team attack!'} The ${r.boss.name} strikes back…`);
-          await wait(900, id);
-          const bel = bossEl();
-          bel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-90px) scale(1.08)' }, { transform: 'translateX(0)' }], { duration: 600, easing: 'ease-in-out' });
-          const party = $('.r-party', box);
-          party.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-10px)' }, { transform: 'translateX(10px)' }, { transform: 'translateX(0)' }], { duration: 400, delay: 300 });
-          spawn('', 0, 0, 'r-flash');
-          await wait(900, id);
-          say(`${b.hpAfter > 0 ? `${fmt(b.hpAfter)} HP left: the ${r.boss.name} is ${PH[phaseAt(b.hpAfter)].toLowerCase()}. ` : ''}Study hard for the next battle!${b.resting.length ? ' Resting heroes can still strike with a make-up test.' : ''}`);
+          comboEl.innerHTML = combo >= 2 ? `Combo <b>×${combo}</b> finished!` : '';
+          await wait(800, id);
+          const bel = bossEl(), party = $('.r-party', box);
+          await bel.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-60px) scale(1.06)' }], { duration: 300, easing: 'ease-in' }).finished;
+          const pc = center(party);
+          await fly(A.bossAttackFx(r.boss.id), center(bel), pc, 520, 'boss-attack');
+          bel.animate([{ transform: 'translateX(-60px) scale(1.06)' }, { transform: 'translateX(0)' }], { duration: 300 });
+          if (guardSeen) {
+            const sh = spawn('<div class="r-bubble"></div>', pc.x, pc.y, 'r-guard'); gone(sh, 1000);
+            say(`🛡 Blocked by the Knights' Guard! ${b.hpAfter > 0 ? `${fmt(b.hpAfter)} HP left.` : ''}`, 'good');
+          } else {
+            party.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-12px)' }, { transform: 'translateX(12px)' }, { transform: 'translateX(0)' }], { duration: 420 });
+            const splat = spawn(A.bossAttackFx(r.boss.id), pc.x, pc.y, 'r-splat'); gone(splat, 700);
+          }
+          await wait(1100, id);
+          say(`${b.hpAfter > 0 ? `${fmt(b.hpAfter)} HP left: the ${r.boss.name} is ${PH[phaseAt(b.hpAfter)].toLowerCase()}. ` : ''}Keep it up for the next battle!${b.resting.length ? ' Resting heroes can still strike with a make-up.' : ''}`);
         }
       };
       function bind() {

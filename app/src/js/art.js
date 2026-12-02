@@ -520,7 +520,27 @@
       case 'healer': return svg(64, `<path d="M30 52 C6 36 10 12 30 22 C50 12 54 36 30 52 Z" fill="#ff8fd0" stroke="#fff" stroke-width="3"/><circle cx="30" cy="30" r="29" fill="none" stroke="#fff3a8" stroke-width="3" opacity=".7"/>`);
       case 'inventor': return svg(60, `<circle cx="30" cy="30" r="16" fill="none" stroke="#ffc46b" stroke-width="10" stroke-dasharray="7 5"/><circle cx="30" cy="30" r="6" fill="#3fe0d0"/>`);
       case 'brawler': return svg(80, `<circle cx="30" cy="30" r="24" fill="none" stroke="#ff8a3d" stroke-width="6"/><circle cx="30" cy="30" r="14" fill="none" stroke="#ffe14d" stroke-width="4"/>`);
+      case 'ice': return svg(70, `<path d="M30 2 L38 22 L58 30 L38 38 L30 58 L22 38 L2 30 L22 22 Z" fill="#bff7ff" stroke="#4fc3ff" stroke-width="2"/><circle cx="30" cy="30" r="6" fill="#fff"/>`);
+      case 'meteor': return svg(110, `<defs><radialGradient id="fxm"><stop offset="0" stop-color="#fff3a8"/><stop offset=".5" stop-color="#ff8a3d"/><stop offset="1" stop-color="#b3261e"/></radialGradient></defs><path d="M2 2 L34 22 L22 34 Z" fill="#ffb000" opacity=".7"/><circle cx="38" cy="38" r="18" fill="url(#fxm)" stroke="#5a1a0a" stroke-width="2"/>`);
+      case 'rocket': return svg(90, `<path d="M6 30 Q2 24 8 22 L14 26 Z M6 30 Q2 36 8 38 L14 34 Z" fill="#ff8a3d"/><rect x="12" y="24" width="32" height="12" rx="6" fill="#cfd8ea" stroke="#5f6b80" stroke-width="2"/><path d="M44 24 L56 30 L44 36 Z" fill="#ff5d5d"/><circle cx="26" cy="30" r="3" fill="#3fe0d0"/>`);
+      case 'nova': return svg(120, `<circle cx="30" cy="30" r="26" fill="none" stroke="#fff3a8" stroke-width="5"/><circle cx="30" cy="30" r="17" fill="none" stroke="#ff8fd0" stroke-width="4"/><circle cx="30" cy="30" r="8" fill="#fff"/>`);
+      case 'bash': return svg(90, `<path d="M14 8 H46 V30 Q46 48 30 56 Q14 48 14 30 Z" fill="#3d6fd6" stroke="#fff" stroke-width="3"/><path d="M30 16 V44 M20 26 H40" stroke="#ffd166" stroke-width="5"/>`);
+      case 'uppercut': return svg(90, `<path d="M22 58 Q18 30 30 6 Q42 30 38 58 Z" fill="#ff8a3d" opacity=".85"/><circle cx="30" cy="14" r="10" fill="#ffe14d" stroke="#a83516" stroke-width="2"/>`);
       default: return svg(90, `<path d="M8 50 Q30 4 54 12 Q34 18 14 54 Z" fill="#fff" opacity=".95"/><path d="M14 46 Q32 12 50 16" stroke="#9fe8ff" stroke-width="3" fill="none"/>`); // knight slash
+    }
+  }
+  /** A boss's own counterattack, flying at the heroes. */
+  function bossAttackFx(id) {
+    const c = BOSS_COLORS[id] || BOSS_COLORS.kraken;
+    const svg = (body) => `<svg viewBox="0 0 80 80" width="150" height="150" aria-hidden="true">${body}</svg>`;
+    switch (id) {
+      case 'wyrm': return svg(`<path d="M76 40 Q50 18 6 26 Q20 40 6 54 Q50 62 76 40 Z" fill="#ff8a3d" opacity=".9"/><path d="M70 40 Q50 30 22 34 Q30 40 22 46 Q50 50 70 40 Z" fill="#ffe14d"/>`);
+      case 'yeti': return svg(`<circle cx="40" cy="40" r="24" fill="#f4fbff" stroke="#9fc6ee" stroke-width="3"/><circle cx="32" cy="34" r="5" fill="#d9ecff"/>`);
+      case 'roc': return svg(`<path d="M46 4 L22 42 L38 42 L30 76 L60 30 L42 30 Z" fill="#7ff3ff" stroke="#fff" stroke-width="2"/>`);
+      case 'thorn': return svg(`<path d="M76 40 Q50 20 28 40 Q50 60 76 40" stroke="#4f8f3a" stroke-width="9" fill="none"/><path d="M50 30 l-5 -8 M40 47 l-6 7 M60 46 l3 8" stroke="#24521a" stroke-width="4"/><circle cx="24" cy="40" r="8" fill="#e8459a"/>`);
+      case 'colossus': return svg(`<path d="M18 30 L40 14 L64 24 L66 50 L44 66 L20 56 Z" fill="#7b8597" stroke="#3f4656" stroke-width="3"/><path d="M34 32 l10 8 l-6 10" stroke="#3f4656" stroke-width="2" fill="none"/>`);
+      case 'slime': return svg(`<path d="M10 50 Q14 22 40 20 Q66 22 70 50 Q56 62 40 56 Q24 62 10 50 Z" fill="${c.body}" stroke="${c.dark}" stroke-width="3" opacity=".95"/><circle cx="30" cy="34" r="5" fill="#fff" opacity=".5"/>`);
+      default: return svg(`<circle cx="40" cy="40" r="22" fill="#2b1a5c"/><circle cx="26" cy="54" r="10" fill="#2b1a5c"/><circle cx="56" cy="28" r="8" fill="#2b1a5c"/><circle cx="34" cy="34" r="5" fill="#6d4bd8"/>`); // kraken ink
     }
   }
   function impactFx(big) {
@@ -534,5 +554,5 @@
     return `<svg class="ic" viewBox="0 0 24 24" width="${size || 18}" height="${size || 18}" aria-hidden="true"><path d="M7 3h10v4a5 5 0 0 1-10 0z" fill="${GOLD}" stroke="#b8860b"/><path d="M7 5H4a3 3 0 0 0 3 4M17 5h3a3 3 0 0 1-3 4" fill="none" stroke="#b8860b" stroke-width="1.5"/><rect x="10.5" y="12" width="3" height="5" fill="#b8860b"/><rect x="7" y="17" width="10" height="3" rx="1" fill="${c.body}"/></svg>`;
   }
 
-  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, HAIR_STYLES, lookOf, character, pet, PETS, boss, trophy, attackFx, impactFx, BOSS_COLORS, coin, xpGem, badge, levelShield, star };
+  root.Art = { ARCH, SKIN, AURA_TIERS, auraTier, HAIR_STYLES, lookOf, character, pet, PETS, boss, trophy, attackFx, bossAttackFx, impactFx, BOSS_COLORS, coin, xpGem, badge, levelShield, star };
 })(window);
