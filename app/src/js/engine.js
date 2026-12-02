@@ -476,7 +476,9 @@
     const treat = shopItem('treat');
     counts.treat = petPurchases(state, sid).filter((x) => x.itemId === 'treat').length;
     const treats = counts.treat * treat.growth;
-    return { work, treats, total: work + treats, counts };
+    const loot = state.raidLoot && state.raidLoot[sid];
+    counts.boss = loot ? loot.snacks : 0;
+    return { work, treats, boss: counts.boss, total: work + treats + counts.boss, counts };
   }
   function petStageFor(growth) {
     let i = 0;
@@ -495,6 +497,7 @@
       next: next && { name: next.name, at: next.min, toGo: Math.max(0, next.min - g.total) },
       pct: next ? Math.max(0, Math.min(100, Math.round(((g.total - floor) / (next.min - floor)) * 100))) : 100,
       accessories: Array.from(new Set(petPurchases(state, sid).map((x) => x.itemId).filter((id) => (shopItem(id) || {}).kind === 'accessory'))),
+      trophies: (state.raidLoot && state.raidLoot[sid] && state.raidLoot[sid].trophies) || [],
     };
   }
 
@@ -576,12 +579,116 @@
     return n >= 90 ? 'Advancing' : n >= 80 ? 'Benchmarking' : n >= 75 ? 'Connecting' : n >= 65 ? 'Developing' : 'Emerging';
   }
 
+  // ---- Term Boss raid ---------------------------------------------------------------------
+  // One boss per term for each class. Every Summative Test and Term Exam is a battle: each pupil's
+  // hit comes mainly from that exam's score, grows a little with level and pet stage, and the class
+  // breaks the boss's shield when most of it passes. HP is tuned so the whole class must average
+  // about 85% (Term 1); later terms adapt to the class's own previous term plus a stretch.
+  // Derived from saved results like everything else: corrections correct the battle. Loot is pet
+  // snacks and a trophy (no XP or gold), so it never touches the reward ledger.
+  const RAID = {
+    BOSSES: [
+      { id: 'kraken', name: 'Gloomtide Kraken' },
+      { id: 'wyrm', name: 'Ember Wyrm' },
+      { id: 'colossus', name: 'Hollow Colossus' },
+    ],
+    HITS: [[0.95, 140, 'crit'], [0.85, 100], [0.75, 70], [0.60, 40], [0, 20]], // [min score, hit]
+    MAGE_CRIT: 200, SURGE: 30, SURGE_GAIN: 0.05, RALLY: 10,
+    LEVEL_BONUS: 0.02, PET_BONUS: 0.05, STRENGTH_CAP: 0.4,
+    MARK: 0.05, MARK_CAP: 0.15, GUARD: 0.05, COMBO: 0.10,
+    SHIELD: 0.8, SHIELD_INVENTOR: 0.75, SHIELD_MULT: 1.25,
+    TARGET: 115, TARGET_MIN: 80, TARGET_MAX: 170, STRETCH: 1.1,
+    LOOT: { phase: 5, defeat: 15 },
+    PHASES: ['Arrives', 'Enraged', 'Final stand'],
+  };
+  const isExam = (a) => { const t = typeOf(a); return !!t && t.component === 'ex'; };
+  /**
+   * o: { pupils: [ids on the class roster], subjectIds, termNo (1–3), termEndsOn, today (YYYY-MM-DD),
+   *      prevPerPupil (average hit per pupil per exam last term, or null) }
+   */
+  function raidFor(state, o) {
+    const boss = RAID.BOSSES[(o.termNo - 1) % RAID.BOSSES.length];
+    const perPupil = o.termNo > 1 && o.prevPerPupil
+      ? Math.max(RAID.TARGET_MIN, Math.min(RAID.TARGET_MAX, Math.round(o.prevPerPupil * RAID.STRETCH))) : RAID.TARGET;
+    const hp = Math.max(1, o.pupils.length * o.subjectIds.length * 3 * perPupil);
+    const subj = new Set(o.subjectIds);
+    const exams = state.assessments.filter((a) => a.finalized && a.kind === 'score' && subj.has(a.subjectId) && a.term === o.termNo && isExam(a)).sort(byDate);
+    const archOf = new Map(state.students.map((x) => [x.id, x.archetype]));
+    const strengthOf = new Map();
+    const noLoot = Object.assign({}, state, { raidLoot: null }); // boss loot must not feed its own damage
+    const strength = (sid) => {
+      if (!strengthOf.has(sid)) {
+        const lv = levelInfo(totals(state, sid).xp).level;
+        const pet = petStageFor(petGrowth(noLoot, sid).total);
+        strengthOf.set(sid, Math.min(RAID.STRENGTH_CAP, (lv - 1) * RAID.LEVEL_BONUS + pet * RAID.PET_BONUS));
+      }
+      return strengthOf.get(sid);
+    };
+    const last = {};
+    const battles = [];
+    let dealt = 0, raw = 0, pupilExams = 0, guarded = false, defeatedAt = null;
+    for (const a of exams) {
+      const res = state.results[a.id] || {};
+      const scored = [];
+      const resting = [];
+      for (const sid of o.pupils) {
+        const r = res[sid];
+        if (r && SCORED.has(r.status) && r.score != null) scored.push({ sid, p: pct(r.score, a.max), makeup: r.status === 'makeup_done' });
+        else resting.push(sid);
+      }
+      const strong = (arch) => scored.filter((x) => x.p >= 0.85 - 1e-9 && archOf.get(x.sid) === arch).length;
+      const passRate = scored.length ? scored.filter((x) => x.p >= 0.75 - 1e-9).length / scored.length : 0;
+      const shieldBreak = scored.length > 0 && passRate >= (strong('inventor') ? RAID.SHIELD_INVENTOR : RAID.SHIELD) - 1e-9;
+      const mark = Math.min(RAID.MARK_CAP, RAID.MARK * strong('ranger'));
+      const rally = strong('healer') > 0;
+      const brawlers = strong('brawler');
+      const ABILITY = { knight: 'Guard', ranger: 'Mark', healer: 'Rally', inventor: 'Gadget', mage: 'Arcane Burst', brawler: 'Combo' };
+      const hits = scored.map((x) => {
+        const arch = archOf.get(x.sid);
+        const band = RAID.HITS.find(([min]) => x.p >= min - 1e-9);
+        const crit = band[2] === 'crit';
+        const skills = [];
+        let base = band[1];
+        if (crit && arch === 'mage') base = RAID.MAGE_CRIT;
+        if (x.p < 0.75 - 1e-9 && rally) { base += RAID.RALLY; skills.push('Rallied'); }
+        const key = x.sid + '|' + a.subject;
+        const surge = last[key] != null && x.p - last[key] >= RAID.SURGE_GAIN - 1e-9;
+        if (surge) base += RAID.SURGE;
+        last[key] = x.p;
+        let mult = 1 + strength(x.sid) + mark + (guarded ? RAID.GUARD : 0);
+        if (arch === 'brawler' && x.p >= 0.85 - 1e-9 && brawlers > 1) mult += RAID.COMBO * (brawlers - 1);
+        if (x.p >= 0.85 - 1e-9 && ABILITY[arch] && (arch !== 'mage' || crit) && (arch !== 'brawler' || brawlers > 1)) skills.unshift(ABILITY[arch]);
+        if (shieldBreak) mult *= RAID.SHIELD_MULT;
+        return { sid: x.sid, damage: Math.round(base * mult), crit, surge, makeup: x.makeup, skills };
+      });
+      const total = hits.reduce((n, h) => n + h.damage, 0);
+      raw += total; pupilExams += scored.length;
+      const before = dealt;
+      if (defeatedAt == null) dealt = Math.min(hp, dealt + total);
+      if (defeatedAt == null && dealt >= hp) defeatedAt = a.id;
+      battles.push({ id: a.id, title: a.title, subject: a.subject, type: typeOf(a).name, date: a.date, hits, resting, shieldBreak,
+        total, hpBefore: hp - before, hpAfter: hp - dealt, finalBlow: defeatedAt === a.id });
+      guarded = strong('knight') > 0;
+    }
+    const defeated = defeatedAt != null;
+    const left = hp - dealt;
+    const status = defeated ? 'defeated' : (o.today && o.termEndsOn && o.today > o.termEndsOn) ? 'escaped' : exams.length ? 'fighting' : 'waiting';
+    const phasesCleared = defeated ? 3 : dealt >= (hp * 2) / 3 ? 2 : dealt >= hp / 3 ? 1 : 0;
+    const snacks = Math.min(2, phasesCleared) * RAID.LOOT.phase + (defeated ? RAID.LOOT.defeat : 0);
+    return {
+      boss, termNo: o.termNo, hp, dealt, left, status, phase: left > (hp * 2) / 3 ? 0 : left > hp / 3 ? 1 : 2,
+      phasesCleared, battles, perPupil, avgHit: pupilExams ? raw / pupilExams : null,
+      loot: { snacks, trophy: defeated ? boss.id : null },
+    };
+  }
+
   const Engine = {
     RULES, LEVELS, UNLOCKS, STAGES, ACHIEVEMENTS, SCORE_STATUSES, ACTIVITY_STATUSES, SCORED,
     pct, baseXp, coinsFor, fmtPct, levelInfo, stageFor, validateScore,
     computeTargets, reconcile, scopeFor, totals, studentSummary, byDate, subjectFamily,
     PET, shopItem, petPurchases, petGrowth, petStageFor, petInfo,
     ASSESSMENT_TYPES, typeOf, rewardMult, WEIGHTS, defaultWeights, TRANSMUTATION, transmute, gradingMode, termGrade, descriptor,
+    RAID, raidFor, isExam,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   else root.Engine = Engine;
