@@ -199,6 +199,14 @@ function createWorkspace(db, file) {
   /** Term of a ledger row: its assessment's date, else (badges, opening XP) the day it was posted. */
   function ledgerTerm(e, dateOf, terms) { return T.termOf((e.aId && dateOf.get(e.aId)) || e.at, terms); }
 
+  // ---- term grades: weights per subject (DO 015, s. 2026 defaults; the teacher may change them) ----
+  function weightsFor(subjects) {
+    const saved = kvGet('subjectWeights', {});
+    const out = {};
+    for (const s of subjects) out[s.id] = saved[s.id] ? Object.assign({ custom: true }, saved[s.id]) : Object.assign({ custom: false }, E.defaultWeights(s.name));
+    return out;
+  }
+
   // ---- pets (one per pupil per academic year; rules in engine.js PET) -------------------------
   const SPECIES = E.PET.SPECIES.map((x) => x.id);
   /** Species + name per pupil; pupils without a choice get a species from their id (stable). */
@@ -566,6 +574,7 @@ function createWorkspace(db, file) {
           category: a.category, kind: a.kind, max: a.max == null ? undefined : a.max, date: a.date, term: termOfDate(a.date), finalized: a.status === 'final', pending: a.status === 'draft' })),
         terms: tv.terms,
         currentTerm: tv.current,
+        grading: { mode: E.gradingMode(ctx.grade_name, T.startYearOf(year(yearId))), weights: weightsFor(subjects) },
         termsCustom: tv.custom,
         results,
         archived,
@@ -602,7 +611,7 @@ function createWorkspace(db, file) {
         const date = args.date && /^\d{4}-\d{2}-\d{2}$/.test(args.date) ? args.date : today();
         const id = uuidv7();
         q("INSERT INTO assessments (id, subject_id, title, category, kind, max, date, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?)")
-          .run(id, s.id, text(args.title, 'Title', 120), text(args.category || 'Quiz', 'Category', 60), kind, max, date, now());
+          .run(id, s.id, text(args.title, 'Title', 120), text(args.category || 'Written Work', 'Category', 60), kind, max, date, now());
         return { id };
       });
     },
@@ -1015,6 +1024,28 @@ function createWorkspace(db, file) {
           VALUES (?, ?, ?, NULL, ?, ?, 'refund', ?, NULL, 0, ?, ?, ?, ?, 'engine', ?)`)
           .run(id, seq, y.id, 'refund:' + row.key, 'shop-' + id, row.pupil_id, -row.gold, row.label + ' (undone)', `Gold returned: ${-row.gold}`, requestId, now());
         audit('pet_item_refunded', y.id, { pupil: row.pupil_id, key: row.key });
+        return { ok: true };
+      });
+    },
+
+    /** Term-grade weights of one subject (Written Work / Performance Tasks / Exams, whole numbers adding up to 100). */
+    saveSubjectWeights(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'saveSubjectWeights', () => {
+        const s = q(`SELECT s.*, g.year_id FROM subjects s JOIN classes c ON c.id = s.class_id JOIN grades g ON g.id = c.grade_id WHERE s.id = ?`).get(args.subjectId);
+        need(s, 'Subject not found');
+        activeYear(s.year_id);
+        const all = kvGet('subjectWeights', {});
+        if (args.reset) delete all[s.id];
+        else {
+          const w = args.weights || {};
+          const v = ['ww', 'pt', 'ex'].map((k) => Number(w[k]));
+          need(v.every((x) => Number.isInteger(x) && x >= 0 && x <= 100), 'Weights must be whole numbers from 0 to 100');
+          need(v[0] + v[1] + v[2] === 100, 'The three weights must add up to 100%');
+          all[s.id] = { ww: v[0], pt: v[1], ex: v[2] };
+        }
+        kvSet('subjectWeights', all);
+        audit('subject_weights_saved', s.year_id, { subject: s.name, weights: args.reset ? 'DepEd default' : all[s.id] });
         return { ok: true };
       });
     },

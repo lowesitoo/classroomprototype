@@ -616,7 +616,7 @@
         <summary>Assessment details &amp; actions</summary>
         <form id="as-edit" class="row">
           <div class="field grow"><label for="ae-title">Title</label><input id="ae-title" name="title" maxlength="120" required value="${esc(a.title)}"></div>
-          <div class="field"><label for="ae-cat">Category</label><input id="ae-cat" name="category" maxlength="60" required value="${esc(a.category)}" ${locked}></div>
+          <div class="field"><label for="ae-cat">Type</label><select id="ae-cat" name="category" ${locked}>${(E.typeOf(a) ? [] : [a.category]).concat(E.ASSESSMENT_TYPES.map((t) => t.name)).map((n) => `<option ${n === a.category ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
           <div class="field"><label for="ae-date">Date</label><input id="ae-date" name="date" type="date" required value="${esc(a.date)}" ${locked}></div>
           <div class="field actions"><button class="btn btn-ghost btn-sm" type="submit">Save details</button></div>
         </form>
@@ -707,12 +707,12 @@
         <div class="row">
           <div class="field grow"><label for="qn-title">Title</label><input id="qn-title" required placeholder="e.g. Filipino Quiz 2 · Pandiwa"></div>
           <div class="field"><label for="qn-subj">Subject</label><select id="qn-subj">${subjectOptions()}</select></div>
-          <div class="field"><label for="qn-cat">Category</label><input id="qn-cat" value="Quiz" required></div>
+          <div class="field"><label for="qn-cat">Type</label><select id="qn-cat">${E.ASSESSMENT_TYPES.map((t) => `<option>${esc(t.name)}</option>`).join('')}</select></div>
           <div class="field"><label for="qn-kind">Type</label><select id="qn-kind"><option value="score">Scored</option><option value="activity">Completion</option></select></div>
           <div class="field"><label for="qn-max">Max</label><input id="qn-max" type="number" min="1" value="20"></div>
           <div class="field actions"><button class="btn btn-primary btn-sm" type="submit">Create</button></div>
         </div>
-        <p class="muted small">Assessments with the same subject and category are treated as comparable for improvement bonuses.
+        <p class="muted small">Types follow DepEd Order No. 015, s. 2026 and count toward term grades in the Class Record. Bigger tasks earn bigger rewards: Performance Tasks and Summative Tests ×2, the Term Exam ×3.
         New assessments are dated today (${esc(termName(state.currentTerm || 1))}); to file one under another term, change its date in the assessment details before saving.</p>
       </form>`;
   }
@@ -731,7 +731,7 @@
       const max = Number($('#qn-max').value);
       if (kind === 'score' && !(max > 0 && Number.isInteger(max))) { toast('Max score must be a whole number above 0'); return; }
       const r = await call('createAssessment', { requestId: newRequestId(), subjectId: $('#qn-subj').value, title: $('#qn-title').value.trim(),
-        category: $('#qn-cat').value.trim() || 'Quiz', kind, max: kind === 'score' ? max : undefined });
+        category: $('#qn-cat').value.trim() || 'Written Work', kind, max: kind === 'score' ? max : undefined });
       await reloadFromHost();
       location.hash = '#/scores?a=' + r.id;
     });
@@ -1087,6 +1087,91 @@
         });
         $('.modal-close').focus();
       }
+    },
+  };
+
+  // =============================================================================
+  // Class Record: DepEd term grades (teacher-only; DO 015, s. 2026, Annex D)
+  // =============================================================================
+  const COMP = { ww: 'Written Work', pt: 'Performance Tasks', ex: 'Exams' };
+  const grades = {
+    html(route) {
+      const subjects = state.context.subjects || [];
+      const g = state.grading || { mode: 'transmuted', weights: {} };
+      const head = pageHead('Class Record', 'Term grades per subject, computed the DepEd way. For you only: never shown on the classroom display.');
+      if (g.mode === 'descriptive') {
+        return `${head}<section class="card"><h3>${icon('scroll')} ${esc(state.context.gradeName)} uses descriptive grading</h3>
+          <p>Under DepEd Order No. 015, s. 2026, Kindergarten and the early grades are graded <strong>descriptively</strong> (Advancing, Benchmarking, Connecting, Developing, Emerging) through the Progress Report, with no numeric grades. This school year that is Grade 1; Grade 2 follows next school year and Grade 3 the year after.</p>
+          <p class="muted">Keep entering scores as usual: they still power XP, pets and the class quest, and are your evidence for the descriptors.</p></section>`;
+      }
+      if (!subjects.length) return `${head}<section class="card"><p>This class has no subjects yet.</p></section>`;
+      const subj = subjects.find((x) => x.id === route.query.get('subject')) || subjects[0];
+      const tq = route.query.get('term');
+      const view = tq === 'final' ? 'final' : (Number(tq) >= 1 && Number(tq) <= 3 ? Number(tq) : state.currentTerm || 1);
+      const w = g.weights[subj.id] || E.defaultWeights(subj.name);
+      const inSubj = state.assessments.filter((a) => a.subjectId === subj.id && a.finalized && a.kind === 'score');
+      const grade = (sid, term) => E.termGrade(state, sid, inSubj.filter((a) => a.term === term), w, g.mode);
+      const link = (q) => `#/grades?subject=${encodeURIComponent(subj.id)}&term=${q}`;
+      const pctCell = (v) => (v == null ? '<span class="muted">—</span>' : E.fmtPct(v / 100));
+      const tgCell = (r) => (r ? `<strong class="${r.tg < 75 ? 'tg-low' : ''}">${r.tg}</strong>${r.partial ? ' <span class="tag tag-gold" title="Not all components are in yet">so far</span>' : ''}` : '<span class="muted">—</span>');
+      const notes = (r) => {
+        if (!r) return '<span class="muted">No saved results</span>';
+        const m = r.missing.map((c) => ({ ww: 'no Written Work', pt: 'no Performance Task', ex: 'no exams', st1: 'no Summative Test 1', st2: 'no Summative Test 2', te: 'no Term Exam' })[c]);
+        if (r.pending) m.push(`${r.pending} make-up pending`);
+        return m.length ? `<span class="muted small">${m.join(' · ')}</span>` : '';
+      };
+      const counts = (term) => {
+        const list = inSubj.filter((a) => a.term === term);
+        const n = (c) => list.filter((a) => ((E.typeOf(a) || E.ASSESSMENT_TYPES[0]).component === c)).length;
+        const has = (id) => list.some((a) => (E.typeOf(a) || {}).id === id);
+        return `${n('ww')} Written Work · ${n('pt')} Performance Task${n('pt') === 1 ? '' : 's'} · ST1 ${has('st1') ? '✓' : '—'} · ST2 ${has('st2') ? '✓' : '—'} · Term Exam ${has('te') ? '✓' : '—'}`;
+      };
+      const table = view === 'final'
+        ? `<table class="table grades-table"><thead><tr><th>Pupil</th>${terms().map((t) => `<th class="r">${esc(t.name)}</th>`).join('')}<th class="r">Final grade</th><th></th></tr></thead><tbody>
+          ${state.students.map((st) => { const rs = [1, 2, 3].map((n) => grade(st.id, n)); const done = rs.every((r) => r && !r.partial);
+            const fg = done ? Math.round(rs.reduce((a, r) => a + r.tg, 0) / 3) : null;
+            return `<tr><td>${esc(st.name)}</td>${rs.map((r) => `<td class="r">${tgCell(r)}</td>`).join('')}<td class="r">${fg == null ? '<span class="muted">after Term 3</span>' : `<strong class="${fg < 75 ? 'tg-low' : ''}">${fg}</strong>`}</td>
+              <td>${fg != null && fg < 75 ? '<span class="tag tag-gold">Below 75</span>' : ''}</td></tr>`; }).join('')}</tbody></table>
+          <p class="muted small">Final grade = the average of the three term grades, rounded to a whole number (DO 015, s. 2026).</p>`
+        : `<p class="muted small">${termName(view)}: ${counts(view)}</p>
+          <table class="table grades-table"><thead><tr><th>Pupil</th><th class="r">${COMP.ww}<br><span class="muted small">${w.ww}%</span></th><th class="r">${COMP.pt}<br><span class="muted small">${w.pt}%</span></th>
+            <th class="r">${COMP.ex}<br><span class="muted small">${w.ex}%</span></th><th class="r">Initial grade</th><th class="r">Term grade</th><th>Notes</th></tr></thead><tbody>
+          ${state.students.map((st) => { const r = grade(st.id, view);
+            return `<tr><td>${esc(st.name)}</td><td class="r">${pctCell(r && r.ps.ww)}</td><td class="r">${pctCell(r && r.ps.pt)}</td><td class="r">${pctCell(r && r.ps.ex)}</td>
+              <td class="r">${r ? r.ig.toFixed(2) : '<span class="muted">—</span>'}</td><td class="r">${tgCell(r)}</td><td>${notes(r)}</td></tr>`; }).join('')}</tbody></table>`;
+      return `${head}
+      <section class="card">
+        <div class="chips">${subjects.map((x) => `<a class="chip-btn ${x.id === subj.id ? 'on' : ''}" href="#/grades?subject=${encodeURIComponent(x.id)}&term=${view}">${esc(x.name)}</a>`).join('')}</div>
+        <nav class="term-tabs" aria-label="Term">${terms().map((t) => `<a class="chip-btn ${view === t.n ? 'on' : ''}" href="${link(t.n)}">${esc(t.name)}${t.n === state.currentTerm ? ' <span>now</span>' : ''}</a>`).join('')}
+          <a class="chip-btn ${view === 'final' ? 'on' : ''}" href="${link('final')}">Final grades</a></nav>
+        ${table}
+        <p class="muted small">${g.mode === 'transmuted'
+          ? 'SY 2026–2027: initial grades are converted with DepEd\'s adjusted transmutation table (initial grade 70.00 = 75, the passing grade).'
+          : 'From SY 2027–2028 the term grade is the initial grade itself (zero-based grading, no transmutation); 75 is passing.'}
+          Exams = Summative Test 1 (30%) + Summative Test 2 (30%) + Term Exam (40%). Absent or excused results are left out; "so far" means not all components are in yet.</p>
+      </section>
+      <section class="card">
+        <div class="card-head"><h3>${icon('shield')} Weights for ${esc(subj.name)}</h3><span class="muted small">${w.custom ? 'Set by you' : 'DepEd default (DO 015, s. 2026)'}</span></div>
+        <form class="row weights-form" id="weights-form" ${yearLocked() ? 'inert' : ''}>
+          ${['ww', 'pt', 'ex'].map((c) => `<label class="field"><span>${COMP[c]} %</span><input type="number" name="${c}" min="0" max="100" step="1" value="${w[c]}" required></label>`).join('')}
+          <div class="field actions"><button class="btn btn-primary btn-sm" type="submit">Save weights</button>
+          ${w.custom ? '<button class="btn btn-ghost btn-sm" type="button" id="weights-reset">Use the DepEd default</button>' : ''}</div>
+        </form>
+        <p class="muted small">DepEd defaults: English, Filipino, Mathematics, Science, AP and GMRC 20 / 50 / 30; EPP/TLE and MAPEH 20 / 60 / 20. Change them only if your school's memo says so; the three must add up to 100.</p>
+      </section>`;
+    },
+    mount(route) {
+      const f = $('#weights-form');
+      if (!f) return;
+      const subj = (state.context.subjects || []).find((x) => x.id === route.query.get('subject')) || state.context.subjects[0];
+      const after = (msg) => reloadFromHost().then(() => { render({ keepScroll: true }); toast(msg); });
+      f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        call('saveSubjectWeights', { requestId: newRequestId(), subjectId: subj.id, weights: { ww: Number(f.elements.ww.value), pt: Number(f.elements.pt.value), ex: Number(f.elements.ex.value) } })
+          .then(() => after('Weights saved')).catch(() => {});
+      });
+      const r = $('#weights-reset');
+      if (r) r.addEventListener('click', () => call('saveSubjectWeights', { requestId: newRequestId(), subjectId: subj.id, reset: true }).then(() => after('DepEd default restored')).catch(() => {}));
     },
   };
 
@@ -2287,7 +2372,7 @@
   }
 
   // ---- Router -------------------------------------------------------------------
-  const routes = { dashboard, scores, rewards, heroes, display, data, setup, migrate, manage, year: yearscreen, newyear, history };
+  const routes = { dashboard, scores, rewards, heroes, grades, display, data, setup, migrate, manage, year: yearscreen, newyear, history };
   const NAV_OF = { year: 'manage', newyear: 'manage', history: 'data' }; // sub-screens highlight their parent
   function parseHash() {
     if (startup && startup.state === 'setup') return { name: 'setup', arg: null, query: new URLSearchParams() };

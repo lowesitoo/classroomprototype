@@ -689,3 +689,10 @@ body:not(.mode-display) :is(.hero-card:hover, .modal, .person:hover) .cq-wobble 
 .notice.good { background: var(--green-soft); border-color: #a8dfc0; color: #137a47; }
 .look-row { width: 100%; gap: 8px; text-align: left; }
 .look-select { min-width: 96px; }
+
+/* Class Record */
+.grades-table td.r, .grades-table th.r { text-align: right; }
+.grades-table th { vertical-align: bottom; }
+.tg-low { color: #b3261e; }
+.weights-form { align-items: flex-end; gap: 10px; }
+.weights-form .field input { width: 110px; }
