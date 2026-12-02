@@ -788,3 +788,6 @@ body.mode-display .raid :is(.cq-pulse, .cq-bob, .cq-tw, .cq-spin, .cq-ring, .cq-
 .r-tick.crit { background: rgba(255, 154, 61, .3); }
 .r-tick.surge { background: linear-gradient(90deg, rgba(255, 209, 102, .55), rgba(255, 143, 208, .45)); color: #fff; }
 .r-banner.crit { background: rgba(255, 154, 61, .3); }
+.raid-plan { align-items: flex-end; gap: 8px; margin: 6px 0 10px; }
+.raid-plan .field span { color: #d9cffc; }
+.raid-plan input { width: 70px; }

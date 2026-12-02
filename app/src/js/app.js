@@ -232,8 +232,12 @@
         return `<section class="card boss-card"><div class="boss-card-art">${A.boss(r.boss.id, { phase: r.phase, defeated: r.status === 'defeated', size: 150 })}</div>
           <div class="boss-card-body"><span class="eyebrow">⚔ ${esc(termName(r.termNo))} Boss</span><h3>${esc(r.boss.name)}</h3>
           <div class="r-hp small"><div class="r-hp-fill" style="width:${pct}%"></div><span>${fmt(r.left)} / ${fmt(r.hp)} HP</span></div>
-          <p class="muted small">${r.status === 'defeated' ? 'Defeated! Every pet got the trophy and the loot.' : r.status === 'escaped' ? `Escaped. The class kept ${r.loot.snacks} snacks of loot.` : done ? `${done} battle${done === 1 ? '' : 's'} fought. ${r.phasesCleared ? `${r.phasesCleared} phase${r.phasesCleared === 1 ? '' : 's'} cleared. ` : ''}Every Summative Test and Term Exam is a battle.` : 'Waiting for the first battle: save a Summative Test or the Term Exam.'}
-          Boss HP is set so the class needs about a ${r.termNo === 1 ? '85%' : 'better-than-last-term'} average to win.</p>
+          <p class="muted small">${r.status === 'defeated' ? 'Defeated! Every pet got the trophy and the loot.' : r.status === 'escaped' ? `Escaped. The class kept ${r.loot.snacks} snacks of loot.` : done ? `${done} battle${done === 1 ? '' : 's'} fought. ${r.phasesCleared ? `${r.phasesCleared} phase${r.phasesCleared === 1 ? '' : 's'} cleared. ` : ''}` : 'Waiting for the first battle. '}
+          Every graded assessment is a battle; Performance Tasks and exams hit hardest. If the class averages about <strong>85%</strong> over the term, it defeats the boss near the end of the term.</p>
+          <form class="row raid-plan" id="raid-plan" ${yearLocked() ? 'inert' : ''}><span class="muted small">Per subject this term I plan:</span>
+            <label class="field"><span>Written Work</span><input type="number" name="ww" min="1" max="12" value="${state.raidPlan ? state.raidPlan.ww : 4}"></label>
+            <label class="field"><span>Performance Tasks</span><input type="number" name="pt" min="1" max="12" value="${state.raidPlan ? state.raidPlan.pt : 2}"></label>
+            <button class="btn btn-ghost btn-sm" type="submit">Save</button></form>
           <a class="btn btn-ghost btn-sm" href="#/display">${icon('screen')} Show the battle on the classroom display</a></div></section>`; })()}
 
       <div class="grid-2">
@@ -281,6 +285,14 @@
           <ul class="people">${checkIn.slice(0, 4).map((x) => personRow(x.s, '', x.why)).join('') || '<li class="muted">No flags right now.</li>'}</ul>
         </section>
       </div>`;
+    },
+    mount() {
+      const f = $('#raid-plan');
+      if (f) f.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        call('saveRaidPlan', { requestId: newRequestId(), classId: state.context.classId, ww: Number(f.elements.ww.value), pt: Number(f.elements.pt.value) })
+          .then(() => reloadFromHost()).then(() => { render({ keepScroll: true }); toast('Boss plan saved'); }).catch(() => {});
+      });
     },
   };
 
@@ -1363,7 +1375,7 @@
         if (!b) {
           box.innerHTML = `<div class="raid">${head}<div class="r-intro">${A.boss(r.boss.id, { size: 380 })}
             <p class="r-big">The ${esc(r.boss.name)} has arrived!</p>
-            <p>Every <strong>Summative Test</strong> and the <strong>Term Exam</strong> is a battle. Everyone's effort counts: when most of the class passes, the boss's shield breaks.</p>${hpBar(r.hp)}</div></div>`;
+            <p>Every graded assessment is a battle, and <strong>Performance Tasks</strong> and <strong>exams</strong> hit hardest. Everyone's effort counts: when most of the class passes, the boss's shield breaks. Average about <strong>85%</strong> this term to defeat it!</p>${hpBar(r.hp)}</div></div>`;
           bind(); return;
         }
         const fighters = b.hits.map((h) => h.sid);

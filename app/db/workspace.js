@@ -254,12 +254,12 @@ function createWorkspace(db, file) {
     const loot = {};
     for (const c of q(`SELECT c.id FROM classes c JOIN grades g ON g.id = c.grade_id WHERE g.year_id = ?`).all(yearId)) {
       const pupils = q('SELECT pupil_id FROM enrollments WHERE class_id = ? AND year_id = ? AND ended_at IS NULL ORDER BY created_at, rowid').all(c.id, yearId).map((r) => r.pupil_id);
-      const subjectIds = q('SELECT id FROM subjects WHERE class_id = ? AND archived_at IS NULL').all(c.id).map((r) => r.id);
-      let prev = null;
+      const subjRows = q('SELECT id, name FROM subjects WHERE class_id = ? AND archived_at IS NULL').all(c.id);
+      const subjectIds = subjRows.map((r) => r.id);
+      const weights = weightsFor(subjRows);
       raids[c.id] = tv.terms.map((t) => {
         const seed = Array.from(c.id + yearId).reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7);
-        const r = E.raidFor(st, { pupils, subjectIds, termNo: t.n, termEndsOn: t.endsOn, today: day, prevPerPupil: prev, seed });
-        prev = r.avgHit;
+        const r = E.raidFor(st, { pupils, subjectIds, termNo: t.n, termEndsOn: t.endsOn, today: day, weights, seed, plan: kvGet('raidPlan:' + c.id, null) });
         for (const sid of pupils) {
           const l = loot[sid] = loot[sid] || { snacks: 0, trophies: [] };
           l.snacks += r.loot.snacks;
@@ -631,6 +631,7 @@ function createWorkspace(db, file) {
         peak: st.peak,
         pets: petsOf(yearId, st.students.map((s) => s.id)),
         raids: st.raids[ctx.class_id] || [],
+        raidPlan: Object.assign({}, E.RAID.EXPECTED, kvGet('raidPlan:' + ctx.class_id, {})),
         raidLoot: st.raidLoot,
         petPeak: petPeaks(yearId),
         drafts: kvGet('drafts', {}),
@@ -1078,6 +1079,21 @@ function createWorkspace(db, file) {
           VALUES (?, ?, ?, NULL, ?, ?, 'refund', ?, NULL, 0, ?, ?, ?, ?, 'engine', ?)`)
           .run(id, seq, y.id, 'refund:' + row.key, 'shop-' + id, row.pupil_id, -row.gold, row.label + ' (undone)', `Gold returned: ${-row.gold}`, requestId, now());
         audit('pet_item_refunded', y.id, { pupil: row.pupil_id, key: row.key });
+        return { ok: true };
+      });
+    },
+
+    /** How many Written Works and Performance Tasks the teacher plans per subject per term (boss HP balance). */
+    saveRaidPlan(args) {
+      const requestId = requestIdOf(args);
+      return once(requestId, 'saveRaidPlan', () => {
+        const ctx = classContext(args.classId);
+        need(ctx, 'Class not found');
+        activeYear(ctx.year_id);
+        const ww = Number(args.ww), pt = Number(args.pt);
+        need([ww, pt].every((x) => Number.isInteger(x) && x >= 1 && x <= 12), 'Enter whole numbers from 1 to 12');
+        kvSet('raidPlan:' + ctx.class_id, { ww, pt });
+        audit('raid_plan_saved', ctx.year_id, { class: classLabel(ctx), ww, pt });
         return { ok: true };
       });
     },

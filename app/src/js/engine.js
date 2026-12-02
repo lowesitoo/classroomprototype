@@ -580,10 +580,12 @@
   }
 
   // ---- Term Boss raid ---------------------------------------------------------------------
-  // One boss per term for each class. Every Summative Test and Term Exam is a battle: each pupil's
-  // hit comes mainly from that exam's score, grows a little with level and pet stage, and the class
-  // breaks the boss's shield when most of it passes. HP is tuned so the whole class must average
-  // about 85% (Term 1); later terms adapt to the class's own previous term plus a stretch.
+  // One boss per term for each class. Every graded assessment is a battle, weighted like the DepEd
+  // term grade: a battle's power is its share of the subject's term grade (a Performance Task hits
+  // about five times harder than one quiz; the Term Exam is a big hit). Each pupil's hit comes from
+  // that score, grows a little with level and pet stage, and the class breaks the shield when most
+  // of it passes. HP is set (by simulation, docs/boss-raid-balance.md) so a class averaging about
+  // 85% over the term defeats the boss near the end of the term.
   // Derived from saved results like everything else: corrections correct the battle. Loot is pet
   // snacks and a trophy (no XP or gold), so it never touches the reward ledger.
   const RAID = {
@@ -596,28 +598,45 @@
       { id: 'roc', name: 'Stormwing Roc' },
       { id: 'thorn', name: 'Thornbloom Beast' },
     ],
-    HITS: [[0.95, 140, 'crit'], [0.85, 100], [0.75, 70], [0.60, 40], [0, 20]], // [min score, hit]
-    MAGE_CRIT: 200, SURGE: 30, SURGE_GAIN: 0.05, RALLY: 10,
-    LEVEL_BONUS: 0.02, PET_BONUS: 0.05, STRENGTH_CAP: 0.4,
+    // A hit grows smoothly with the score (so damage follows the class average, however spread out),
+    // never below 20 (showing up always counts); 95%+ is a critical hit.
+    HIT_PER_PCT: 120, HIT_MIN: 20, CRIT_AT: 0.95, CRIT: 1.2, MAGE_CRIT: 1.6,
+    SURGE: 20, SURGE_GAIN: 0.05, RALLY: 10,
+    LEVEL_BONUS: 0.01, PET_BONUS: 0.02, STRENGTH_CAP: 0.12, // small, so the class average decides (not how many subjects feed XP)
     MARK: 0.05, MARK_CAP: 0.15, GUARD: 0.05, COMBO: 0.10,
     SHIELD: 0.8, SHIELD_INVENTOR: 0.75, SHIELD_MULT: 1.25,
-    TARGET: 115, TARGET_MIN: 80, TARGET_MAX: 170, STRETCH: 1.1,
+    // Expected assessments per subject per term (DepEd practice); a battle's power = its share of
+    // the subject's 100 grade points ÷ 10. HP per pupil per subject = 10 × TARGET.
+    EXPECTED: { ww: 4, pt: 2 },
+    TARGET: 156, // tuned by simulation: an ~85% term average wins near the end (docs/boss-raid-balance.md)
     LOOT: { phase: 5, defeat: 15 },
     PHASES: ['Arrives', 'Enraged', 'Final stand'],
   };
   const isExam = (a) => { const t = typeOf(a); return !!t && t.component === 'ex'; };
   /**
    * o: { pupils: [ids on the class roster], subjectIds, termNo (1–3), termEndsOn, today (YYYY-MM-DD),
-   *      prevPerPupil (average hit per pupil per exam last term, or null) }
+   *      weights: { subjectId: { ww, pt, ex } } (defaults from the subject name), seed,
+   *      plan: { ww, pt } Written Works / Performance Tasks the teacher plans per subject per term }
    */
   function raidFor(state, o) {
     // o.seed (from the class and year) varies the line-up, so classes and years meet different bosses.
     const boss = RAID.BOSSES[((o.seed || 0) + o.termNo - 1) % RAID.BOSSES.length];
-    const perPupil = o.termNo > 1 && o.prevPerPupil
-      ? Math.max(RAID.TARGET_MIN, Math.min(RAID.TARGET_MAX, Math.round(o.prevPerPupil * RAID.STRETCH))) : RAID.TARGET;
-    const hp = Math.max(1, o.pupils.length * o.subjectIds.length * 3 * perPupil);
+    const perPupil = RAID.TARGET;
+    const hp = Math.max(1, o.pupils.length * o.subjectIds.length * 10 * perPupil);
     const subj = new Set(o.subjectIds);
-    const exams = state.assessments.filter((a) => a.finalized && a.kind === 'score' && subj.has(a.subjectId) && a.term === o.termNo && isExam(a)).sort(byDate);
+    const exams = state.assessments.filter((a) => a.finalized && a.kind === 'score' && subj.has(a.subjectId) && a.term === o.termNo).sort(byDate);
+    // Battle power: the assessment's share of its subject's term grade (out of 100) ÷ 10. Written Work
+    // and Performance Tasks split their share over the planned count (or the actual count, if more),
+    // so a class averaging 85% can win whether the teacher gives few or many assessments.
+    const plan = Object.assign({}, RAID.EXPECTED, o.plan || {});
+    const count = {};
+    for (const a of exams) { const t = typeOf(a) || ASSESSMENT_TYPES[0]; const k = a.subjectId + '|' + t.component; count[k] = (count[k] || 0) + 1; }
+    const power = (a) => {
+      const w = (o.weights && o.weights[a.subjectId]) || defaultWeights(a.subject);
+      const t = typeOf(a) || ASSESSMENT_TYPES[0];
+      const share = t.component === 'ex' ? w.ex * t.part : w[t.component] / Math.max(plan[t.component], count[a.subjectId + '|' + t.component] || 0);
+      return share / 10;
+    };
     const archOf = new Map(state.students.map((x) => [x.id, x.archetype]));
     const strengthOf = new Map();
     const noLoot = Object.assign({}, state, { raidLoot: null }); // boss loot must not feed its own damage
@@ -631,7 +650,7 @@
     };
     const last = {};
     const battles = [];
-    let dealt = 0, raw = 0, pupilExams = 0, guarded = false, defeatedAt = null;
+    let dealt = 0, raw = 0, pupilExams = 0, guarded = 0, defeatedAt = null;
     for (const a of exams) {
       const res = state.results[a.id] || {};
       const scored = [];
@@ -642,38 +661,45 @@
         else resting.push(sid);
       }
       const strong = (arch) => scored.filter((x) => x.p >= 0.85 - 1e-9 && archOf.get(x.sid) === arch).length;
-      const passRate = scored.length ? scored.filter((x) => x.p >= 0.75 - 1e-9).length / scored.length : 0;
-      const shieldBreak = scored.length > 0 && passRate >= (strong('inventor') ? RAID.SHIELD_INVENTOR : RAID.SHIELD) - 1e-9;
-      const mark = Math.min(RAID.MARK_CAP, RAID.MARK * strong('ranger'));
-      const rally = strong('healer') > 0;
+      // Shield Break: at least 80% of the pupils who took it passed (75% with an Inventor's Gadget),
+      // counted in whole pupils rounding down, so small classes aren't held to a stricter bar.
+      const passed = scored.filter((x) => x.p >= 0.75 - 1e-9).length;
+      const shieldBreak = scored.length > 0 && passed >= Math.max(1, Math.floor((strong('inventor') ? RAID.SHIELD_INVENTOR : RAID.SHIELD) * scored.length + 1e-9));
+      // Mark: up to +15%, by the share of the class's Rangers who did well (not their headcount),
+      // so small and large classes get the same help.
+      const rangers = o.pupils.filter((sid) => archOf.get(sid) === 'ranger').length;
+      const mark = rangers ? RAID.MARK_CAP * (strong('ranger') / rangers) : 0;
+      // Rally and Guard also scale by the share of Healers / Knights who did well (class size neutral).
+      const share = (arch) => { const all = o.pupils.filter((sid) => archOf.get(sid) === arch).length; return all ? strong(arch) / all : 0; };
+      const rally = RAID.RALLY * share('healer');
       const brawlers = strong('brawler');
       const ABILITY = { knight: 'Guard', ranger: 'Mark', healer: 'Rally', inventor: 'Gadget', mage: 'Arcane Burst', brawler: 'Combo' };
+      const pw = power(a);
       const hits = scored.map((x) => {
         const arch = archOf.get(x.sid);
-        const band = RAID.HITS.find(([min]) => x.p >= min - 1e-9);
-        const crit = band[2] === 'crit';
+        const crit = x.p >= RAID.CRIT_AT - 1e-9;
         const skills = [];
-        let base = band[1];
-        if (crit && arch === 'mage') base = RAID.MAGE_CRIT;
-        if (x.p < 0.75 - 1e-9 && rally) { base += RAID.RALLY; skills.push('Rallied'); }
-        const key = x.sid + '|' + a.subject;
+        let base = Math.max(RAID.HIT_MIN, RAID.HIT_PER_PCT * x.p);
+        if (crit) base *= arch === 'mage' ? RAID.MAGE_CRIT : RAID.CRIT;
+        if (x.p < 0.75 - 1e-9 && rally > 0) { base += rally; skills.push('Rallied'); }
+        const key = x.sid + '|' + a.subject + '|' + compareGroup(a);
         const surge = last[key] != null && x.p - last[key] >= RAID.SURGE_GAIN - 1e-9;
         if (surge) base += RAID.SURGE;
         last[key] = x.p;
-        let mult = 1 + strength(x.sid) + mark + (guarded ? RAID.GUARD : 0);
+        let mult = 1 + strength(x.sid) + mark + guarded;
         if (arch === 'brawler' && x.p >= 0.85 - 1e-9 && brawlers > 1) mult += RAID.COMBO * (brawlers - 1);
         if (x.p >= 0.85 - 1e-9 && ABILITY[arch] && (arch !== 'mage' || crit) && (arch !== 'brawler' || brawlers > 1)) skills.unshift(ABILITY[arch]);
         if (shieldBreak) mult *= RAID.SHIELD_MULT;
-        return { sid: x.sid, damage: Math.round(base * mult), crit, surge, makeup: x.makeup, skills };
+        return { sid: x.sid, damage: Math.max(1, Math.round(base * mult * pw)), crit, surge, makeup: x.makeup, skills };
       });
       const total = hits.reduce((n, h) => n + h.damage, 0);
       raw += total; pupilExams += scored.length;
       const before = dealt;
       if (defeatedAt == null) dealt = Math.min(hp, dealt + total);
       if (defeatedAt == null && dealt >= hp) defeatedAt = a.id;
-      battles.push({ id: a.id, title: a.title, subject: a.subject, type: typeOf(a).name, date: a.date, hits, resting, shieldBreak,
+      battles.push({ id: a.id, title: a.title, subject: a.subject, type: (typeOf(a) || ASSESSMENT_TYPES[0]).name, power: pw, date: a.date, hits, resting, shieldBreak,
         total, hpBefore: hp - before, hpAfter: hp - dealt, finalBlow: defeatedAt === a.id });
-      guarded = strong('knight') > 0;
+      guarded = RAID.GUARD * share('knight');
     }
     const defeated = defeatedAt != null;
     const left = hp - dealt;

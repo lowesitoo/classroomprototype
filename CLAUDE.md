@@ -55,8 +55,9 @@ Root demo tests: `node --test tests/` from the repo root. There is no linter.
 - `E.gradingMode(grade, schoolYearStart)`: Grade 1 is descriptive from SY 2026–27, Grade 2 from 2027–28, Grade 3 from 2028–29. Transmutation applies only in SY 2026–27; it's zero-based after that.
 
 **Term Boss raid** (`E.raidFor`, `raidsOf()` in workspace.js):
-- One boss per term per class; every Summative Test and the Term Exam is a battle.
-- Hits come from score bands, plus level/pet strength, Shield Break and archetype abilities. HP is tuned to an ~85% class average, adapting in later terms.
+- One boss per term per class; every graded assessment is a battle. Its power is its share of the subject's term grade (DepEd weights, split over the teacher's planned count, kv `raidPlan:<classId>`).
+- Hits grow smoothly with the score, plus small level/pet strength, Shield Break and archetype abilities. The abilities scale by share of the class, so class size is neutral.
+- HP (`RAID.TARGET`) is tuned by `app/bench/raid-sim.js` so an ~85% term average wins near the end of the term (`docs/boss-raid-balance.md`). Re-run the simulator after changing any raid rule.
 - Like everything else it is derived from results. Its loot (pet snacks and trophies) goes in through `state.raidLoot`, never the ledger.
 - The projector replays battles in an arena (`display.raid()` in app.js). Damage numbers can be hidden with the `raidNumbers` display setting.
 
