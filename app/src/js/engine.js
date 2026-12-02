@@ -652,6 +652,7 @@
     const battles = [];
     let dealt = 0, raw = 0, pupilExams = 0, guarded = 0, defeatedAt = null;
     for (const a of exams) {
+      if (defeatedAt != null) break; // the boss is down: later assessments are not fights against it
       const res = state.results[a.id] || {};
       const scored = [];
       const resting = [];
