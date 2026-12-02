@@ -77,7 +77,7 @@
     return Object.assign({}, p, { stage: info.stage, accessories: info.accessories, charm: summary(sid).appearanceLevel >= 8, info });
   }
   const PET_STAGE_NAMES = E.PET.STAGES.map((x) => x.name);
-  /** Look (girl / boy) and hair style pickers; the saved look, or none yet. */
+  /** Gender (girl / boy, chosen by the teacher) and hair style pickers. Stored as the pupil's "look". */
   function lookSelect(p, attrs) {
     return `<select ${attrs}><option value="" ${p.look ? '' : 'selected'} disabled>Choose…</option>${['girl', 'boy'].map((l) => `<option value="${l}" ${p.look === l ? 'selected' : ''}>${l === 'girl' ? 'Girl' : 'Boy'}</option>`).join('')}</select>`;
   }
@@ -934,6 +934,9 @@
 
       return `
       ${pageHead('Character Progression', 'Every pupil is a hero whose look evolves at milestone levels. Click a hero for their full journey.')}
+      ${(() => { const n = state.students.filter((x) => !x.look).length; return n && !yearLocked()
+        ? `<div class="notice warn" id="gender-notice">${icon('users')}<div><strong>${n} pupil${n === 1 ? ' has' : 's have'} no gender chosen yet</strong>, so ${n === 1 ? 'that hero' : 'those heroes'} may look like a boy or a girl by chance.
+          Choose girl or boy for each pupil: <a class="link" href="#/manage?class=${encodeURIComponent(state.context.classId)}">Classes &amp; Pupils → Gender column</a>, or open a hero.</div></div>` : ''; })()}
       <div class="evo-legend card">
         <span class="muted small">Evolution stages</span>
         ${E.STAGES.map((st) => `<div class="evo-mini">${A.character(state.students[2] || state.students[0] || SAMPLE_HERO, st.minLevel, { size: 46 })}<span>Lv ${st.minLevel}<br><strong>${esc(st.name)}</strong></span></div>`).join('<span class="evo-arrow">›</span>')}
@@ -953,7 +956,7 @@
             <div class="hc-title">${esc(sm.title)} · ${A.ARCH[s.archetype].name}</div>
             ${xpBar(sm, { compact: true })}
             <div class="hc-badges">${ids.slice(-5).map((id) => A.badge(ACH[id], { size: 24 })).join('')}${ids.length > 5 ? `<span class="more">+${ids.length - 5}</span>` : ''}</div>
-            <div class="hc-tags">${tags.map((t) => `<span class="tag tag-${t[0]}">${t[1]}</span>`).join('')}</div>
+            <div class="hc-tags">${s.look ? '' : '<span class="tag tag-gold">Choose gender</span>'}${tags.map((t) => `<span class="tag tag-${t[0]}">${t[1]}</span>`).join('')}</div>
           </a>`;
         }).join('')}
       </section>
@@ -1020,7 +1023,7 @@
             <label class="field"><span class="muted small">Character (teacher-assigned)</span>
               <select id="arch-select">${Object.entries(A.ARCH).map(([k, v]) => `<option value="${k}" ${k === s.archetype ? 'selected' : ''}>${v.name}</option>`).join('')}</select></label>
             <div class="row look-row">
-              <label class="field"><span class="muted small">Look</span>${lookSelect(s, 'id="look-select"')}</label>
+              <label class="field"><span class="muted small">Gender</span>${lookSelect(s, 'id="look-select"')}</label>
               <label class="field grow"><span class="muted small">Hair</span>${hairSelect(s, 'id="hair-select"')}</label>
             </div>
           </div>
@@ -1702,7 +1705,7 @@
       const ov = this.ov;
       view.querySelectorAll('select[data-look]').forEach((sel) => sel.addEventListener('change', async () => {
         sel.disabled = true;
-        try { await call('savePupil', { requestId: newRequestId(), pupil: { id: sel.dataset.look, look: sel.value } }); await done('Look saved'); } catch (e) { sel.disabled = false; }
+        try { await call('savePupil', { requestId: newRequestId(), pupil: { id: sel.dataset.look, look: sel.value } }); await done('Gender saved'); } catch (e) { sel.disabled = false; }
       }));
       const resetTerms = $('#terms-reset');
       if (resetTerms) resetTerms.addEventListener('click', async () => {
@@ -2246,11 +2249,11 @@
       <div class="card-head"><h3>${icon('users')} Pupils in ${esc(sel.label)}</h3>
         <span class="muted small">${here.length} pupil${here.length === 1 ? '' : 's'} · one section per pupil per year</span>
         ${here.length ? '<button type="button" class="btn btn-ghost btn-sm" data-csvx="class">Export this section (CSV)</button>' : ''}</div>
-      ${here.some((p) => !p.look) ? `<div class="notice">${icon('users')}<div><strong>Choose each pupil's look (girl or boy)</strong> so their hero looks like them. ${here.filter((p) => !p.look).length} still to choose in the Look column.</div></div>` : ''}
-      ${here.length ? `<div class="table-wrap"><table class="table pupil-table"><thead><tr><th>Pupil</th><th>Look</th><th>Shown as</th><th>Actions</th></tr></thead><tbody>
+      ${here.some((p) => !p.look) ? `<div class="notice">${icon('users')}<div><strong>Choose each pupil's gender (girl or boy)</strong> so their hero looks like them. ${here.filter((p) => !p.look).length} still to choose in the Gender column.</div></div>` : ''}
+      ${here.length ? `<div class="table-wrap"><table class="table pupil-table"><thead><tr><th>Pupil</th><th>Gender</th><th>Shown as</th><th>Actions</th></tr></thead><tbody>
         ${here.map((p) => `<tr>
           <td><span class="person"><span class="person-art">${A.character(p, summary(p.id).appearanceLevel || 1, { size: 32 })}</span>${esc(p.name)}</span></td>
-          <td>${lookSelect(p, `data-look="${esc(p.id)}" aria-label="Look for ${esc(p.name)}" class="look-select"`)}</td>
+          <td>${lookSelect(p, `data-look="${esc(p.id)}" aria-label="Gender of ${esc(p.name)}" class="look-select"`)}</td>
           <td>${esc(p.displayName)}</td>
           <td><span class="row-actions left">
             <details class="mini"><summary>Edit</summary><form class="row" data-act="edit-pupil" data-id="${esc(p.id)}">

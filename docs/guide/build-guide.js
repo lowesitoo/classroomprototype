@@ -79,7 +79,7 @@ function build() {
     <img src="${url(path.join(APP, 'build', 'icon.png'))}" alt="Classroom Quest">
     <h1>Classroom Quest</h1>
     <div class="sub">Teacher guide</div>
-    <div class="pill">Pilot version 0.2.0 · Windows</div>
+    <div class="pill">Version 0.3.1 · Windows</div>
     <div class="meta">Turn class records into an adventure: every pupil is a hero who earns XP, gold and badges from their schoolwork.</div>
   </div>
   <section class="intro">
@@ -104,11 +104,23 @@ function build() {
       <tr><td>Paste</td><td>Paste a column of scores from Excel to fill downwards</td></tr></table>
     <h2>How rewards work</h2>
     <p>Each saved score gives <strong>10 to 50 XP</strong> (10 XP even for 0%, 50 XP for a perfect score) and some gold. Pupils also earn bonuses for <strong>improving</strong> on a similar quiz and for a <strong>personal best</strong>, and badges for milestones. All subjects add up to <strong>one level</strong> per school year. The highest level in this version is <strong>Level 10</strong>.</p>
+    <h2>How pets grow</h2>
+    <table><tr><th>Result</th><th>Snacks</th></tr>
+      <tr><td>Score 95% or more</td><td>3</td></tr>
+      <tr><td>Score 85–94%</td><td>2</td></tr>
+      <tr><td>Score 75–84% (passing)</td><td>1</td></tr>
+      <tr><td>Improved on a similar quiz</td><td>2</td></tr>
+      <tr><td>Make-up test completed · activity completed</td><td>1 each</td></tr>
+      <tr><td>Star Snack from the pet shop (6 gold)</td><td>2</td></tr></table>
+    <p>Stages: <strong>Egg</strong> (0) → <strong>Hatchling</strong> (10 snacks) → <strong>Buddy</strong> (35) → <strong>Hero Pet</strong> (80) → <strong>Mythic Pet</strong> (150). A stage, once reached, is kept even if a score is corrected. Pets start again as an egg each school year.</p>
+    <h2>Terms</h2>
+    <p>The year has <strong>three terms</strong> (DepEd three-term calendar, SY 2026–2027: Term 1 Jun 8 – Sep 15, Term 2 Sep 16 – Dec 18, Term 3 Jan 4 – Apr 8). Each assessment counts in the term its date falls in. Change the dates in <strong>Classes &amp; Pupils → Grading terms</strong> if your school differs.</p>
     <h2>Privacy and your data</h2>
     <ul>
-      <li>Records are stored in your Windows account on this computer only. Nothing is sent to the internet.</li>
+      <li>Records are stored in your Windows account on this computer only. <strong>No class data is ever sent to the internet.</strong></li>
+      <li>When the computer is online, the app checks <strong>github.com</strong> for a new version (it sends only the app's version number) and downloads updates. Updates install when you close the app, after a safety backup of your classes.</li>
       <li>The app does <strong>not encrypt</strong> its files. Anyone who can sign in to your Windows account, or who has a backup file or a pupil list, can read pupil names and scores. Use a Windows password, and keep USB backups somewhere safe.</li>
-      <li>Uninstalling the app <strong>keeps your data</strong>, so reinstalling brings everything back.</li>
+      <li>Uninstalling the app <strong>keeps your data</strong>, so reinstalling brings everything back. Updates keep your data too.</li>
     </ul>
     <h2>Pilot notes</h2>
     <p>Thank you for trying Classroom Quest. Please use it with your real class for two weeks, and note anything that is confusing, slow or wrong. Your notes decide what we fix first.</p>
@@ -117,6 +129,7 @@ function build() {
       <tr><td>How long does entering one quiz take you?</td><td class="line"></td></tr>
       <tr><td>Did anything show a wrong number, or an error message? (What were you doing?)</td><td class="line"></td></tr>
       <tr><td>How did your pupils react to the classroom display?</td><td class="line"></td></tr>
+      <tr><td>Which do your pupils like most: auras, pets, or the pet shop? Does anyone seem left out?</td><td class="line"></td></tr>
       <tr><td>Did the backup to a USB drive work?</td><td class="line"></td></tr>
       <tr><td>What would you change or add first?</td><td class="line"></td></tr></table>
   </section>
@@ -131,7 +144,7 @@ app.whenReady().then(async () => {
   await w.webContents.executeJavaScript('document.fonts.ready.then(() => Promise.all([...document.images].map((i) => i.complete ? 1 : new Promise((r) => { i.onload = i.onerror = r; }))))');
   const pdf = await w.webContents.printToPDF({ pageSize: 'A4', printBackground: true, preferCSSPageSize: true,
     displayHeaderFooter: true, headerTemplate: '<span></span>',
-    footerTemplate: '<div style="width:100%;font-size:8pt;color:#6d6488;font-family:Segoe UI,sans-serif;padding:0 15mm;display:flex;justify-content:space-between"><span>Classroom Quest · Teacher guide · pilot 0.2.0</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>' });
+    footerTemplate: '<div style="width:100%;font-size:8pt;color:#6d6488;font-family:Segoe UI,sans-serif;padding:0 15mm;display:flex;justify-content:space-between"><span>Classroom Quest · Teacher guide · 0.3.1</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>' });
   fs.writeFileSync(process.argv[process.argv.length - 1], pdf);
   console.log('PDF bytes', pdf.length);
   app.quit();

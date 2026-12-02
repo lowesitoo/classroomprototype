@@ -46,6 +46,14 @@ test('tour', { timeout: 300000 }, async () => {
   await H.waitFor(() => ev(`!!(window.CQ && CQ.state && CQ.state.students.length === 12 && document.querySelector('.hero-banner'))`), 'workspace');
   await H.sleep(500);
   await snap('03-dashboard-empty', '#context-bar');
+  // Looks: girls and boys (two left unset, so the reminder shows in Classes & Pupils).
+  const ids0 = await ev(`CQ.state.students.map((s) => s.id)`);
+  const looks = ['girl', 'boy', 'girl', 'boy', 'girl', 'boy', 'girl', 'boy', 'girl', 'boy'];
+  for (let i = 0; i < looks.length; i++) await ev(`window.cq.call('savePupil', { requestId: '${'look-' + i + '-' + Date.now()}', pupil: { id: '${ids0[i]}', look: '${looks[i]}', hairStyle: ${i % 4} } })`);
+  await ev(`location.reload(), 1`);
+  await H.waitFor(() => ev(`!!(window.CQ && CQ.state && document.querySelector('.term-tabs'))`), 'terms');
+  await H.sleep(400);
+  await snap('26-terms', '.term-tabs');
 
   // 2. A first quiz through the screen
   await go('#/scores?new=1', `!!document.querySelector('#quick-new')`);
@@ -95,7 +103,18 @@ test('tour', { timeout: 300000 }, async () => {
   await go('#/heroes', `!!document.querySelector('.hero-grid')`);
   await snap('10-heroes', '.hero-grid');
   await go(`#/heroes/${sids[2]}`, `!!document.querySelector('.modal')`);
-  await snap('11-hero-detail', '.subj-xp');
+  await snap('11-hero-detail', '.subj-xp', '.subj-xp');
+  // Pets: name one, buy a bow and a treat (through the data layer), then show the pet panel and shop.
+  const yId = await ev('CQ.state.context.yearId');
+  await ev(`window.cq.call('savePet', { requestId: '${rq()}', yearId: '${yId}', pupilId: '${sids[2]}', species: 'fox', name: 'Kitsu' })`);
+  await ev(`window.cq.call('buyPetItem', { requestId: '${rq()}', yearId: '${yId}', pupilId: '${sids[2]}', itemId: 'bow' })`);
+  await ev(`window.cq.call('buyPetItem', { requestId: '${rq()}', yearId: '${yId}', pupilId: '${sids[2]}', itemId: 'treat' })`);
+  await ev(`location.reload(), 1`);
+  await H.waitFor(() => ev(`!!(window.CQ && CQ.state)`), 'reload');
+  await go(`#/heroes/${sids[2]}`, `!!document.querySelector('#pet-panel')`);
+  await snap('28-hero-aura', '.m-aura');
+  await snap('29-pet-panel', '.pet-head', '.pet-head');
+  await snap('30-pet-shop', ['.pet-shop', '.pet-bought'], '.pet-shop');
 
   // 4. Classroom display (projector window)
   await go('#/dashboard', `!!document.querySelector('a[href="#/display"]')`);
@@ -122,11 +141,15 @@ test('tour', { timeout: 300000 }, async () => {
   await go('#/manage', `!!document.querySelector('.grade-card')`);
   await snap('15-manage', ['.grade-card']);
   await snap('16-manage-pupils', '[data-pupils-class] .card-head', '[data-pupils-class]');
+  await snap('31-looks', '.look-select', '[data-pupils-class] > .notice');
   await ev(`(() => { const d = document.querySelector('[data-csv-root]'); d.open = true; const t = d.querySelector('textarea');
     t.value = 'First name,Last name\\nMara,Santiago\\nNico,Reyes\\nAndrea,Bautista\\n,Cruz'; t.dispatchEvent(new Event('input', { bubbles: true })); d.querySelector('[data-csv="preview"]').click(); return 1; })()`);
   await H.waitFor(() => ev(`!!document.querySelector('.csv-preview')`), 'csv');
   await H.sleep(300);
   await snap('17-csv-preview', '.csv-preview', '.csv-box');
+  await go('#/dashboard', `!!document.querySelector('.hero-banner')`);
+  await go('#/manage', `!!document.querySelector('#terms-card')`);
+  await snap('27-term-dates', '#terms-card', '#terms-card');
 
   // 7. Data & Backup
   await go('#/data', `!!document.querySelector('#do-export')`);
@@ -155,6 +178,20 @@ test('tour', { timeout: 300000 }, async () => {
   await go('#/history', `!!document.querySelector('.history-table')`);
   await H.sleep(300);
   await snap('25-history', '.history-table');
+  const errs = page.errors();
+
+  // 9. First start after an update: reopen as if the previous version had been 0.3.0.
+  await app.close();
+  fs.writeFileSync(path.join(dir, 'app-version.json'), JSON.stringify({ version: '0.3.0' }));
+  const app2 = await H.launchApp(dir);
+  const page2 = await app2.page('index.html');
+  await page2.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: SCALE, mobile: false });
+  await H.waitFor(() => page2.eval(`!!document.querySelector('#global-banner .notice.good')`), 'updated banner');
+  await H.sleep(600);
+  const ub = await page2.eval(`(() => { const r = document.querySelector('#global-banner .notice').getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
+  const ur = await page2.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(OUT, 'shots', '32-updated.png'), Buffer.from(ur.result.data, 'base64'));
+  meta['32-updated'] = { x: ub.x * SCALE, y: ub.y * SCALE, w: ub.w * SCALE, h: ub.h * SCALE };
   fs.writeFileSync(path.join(OUT, 'shots.json'), JSON.stringify(meta, null, 2));
-  console.log('ERR', JSON.stringify(page.errors()));
+  console.log('ERR', JSON.stringify(errs.concat(page2.errors())));
 });
