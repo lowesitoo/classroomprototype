@@ -179,6 +179,23 @@
    * scope (optional): { sids: Set } — compute only these pupils (their full history).
    * Iteration order is the same as a full run (date order, then roster order).
    */
+  // ---- Assessment types (DepEd Order No. 015, s. 2026) ------------------------------
+  // The category of an assessment is one of these names. Older free-text categories ("Quiz",
+  // "Homework"…) count as Written Work for term grades and earn normal (×1) rewards.
+  // reward: XP/gold/snack multiplier, so bigger tasks earn more. part: share of the Exams component.
+  const ASSESSMENT_TYPES = [
+    { id: 'ww', name: 'Written Work', component: 'ww', reward: 1 },
+    { id: 'pt', name: 'Performance Task', component: 'pt', reward: 2 },
+    { id: 'st1', name: 'Summative Test 1', component: 'ex', part: 0.3, reward: 2 },
+    { id: 'st2', name: 'Summative Test 2', component: 'ex', part: 0.3, reward: 2 },
+    { id: 'te', name: 'Term Exam', component: 'ex', part: 0.4, reward: 3 },
+  ];
+  /** Type of an assessment from its category; null for older free-text categories. */
+  function typeOf(a) { return ASSESSMENT_TYPES.find((t) => t.name === (a && a.category)) || null; }
+  const rewardMult = (a) => (typeOf(a) || { reward: 1 }).reward;
+  /** Improvement and personal bests compare like with like: the three exams compare with each other. */
+  const compareGroup = (a) => { const t = typeOf(a); return t && t.component === 'ex' ? 'Exams' : a.category; };
+
   function computeTargets(state, scope) {
     const targets = new Map();
     const hist = {}; // `${sid}|${subject}|${category}` -> [{pct,title}]
@@ -205,14 +222,15 @@
         if (!SCORED.has(r.status) || r.score == null) continue;
 
         const p = pct(r.score, a.max);
-        const bx = baseXp(p);
-        const g = coinsFor(p);
+        const m = rewardMult(a);
+        const bx = baseXp(p) * m;
+        const g = coinsFor(p) * m;
         targets.set(`res:${a.id}:${s.id}:base`, Object.assign({}, base, {
           xp: bx, gold: g, label: r.status === 'makeup_done' ? 'Make-up assessment reward' : 'Assessment reward',
-          detail: `${r.score}/${a.max} → 10 + round(40 × ${fmtPct(p)}) = ${bx} XP, ${g} gold`, pct: p,
+          detail: `${r.score}/${a.max} → 10 + round(40 × ${fmtPct(p)})${m > 1 ? ` = ${baseXp(p)} × ${m} (${a.category})` : ''} = ${bx} XP, ${g} gold`, pct: p,
         }));
 
-        const hk = `${s.id}|${a.subject}|${a.category}`;
+        const hk = `${s.id}|${a.subject}|${compareGroup(a)}`;
         const prior = hist[hk] || [];
         if (prior.length) {
           const prev = prior[prior.length - 1];
@@ -226,7 +244,7 @@
           if (p > best + 1e-9) {
             targets.set(`res:${a.id}:${s.id}:pb`, Object.assign({}, base, {
               xp: RULES.personalBestXp, gold: 0, label: 'Personal best',
-              detail: `New best in ${a.subject} ${a.category} (was ${fmtPct(best)})`,
+              detail: `New best in ${a.subject} ${compareGroup(a)} (was ${fmtPct(best)})`,
             }));
           }
         }
@@ -449,7 +467,7 @@
       if (!SCORED.has(r.status) || r.score == null) continue;
       const p = pct(r.score, a.max);
       const band = PET.BANDS.find(([min]) => p >= min - 1e-9);
-      if (band) counts[band[1]]++;
+      if (band) counts[band[1]] += rewardMult(a); // a Performance Task or exam counts double (Term Exam triple)
       if (r.status === 'makeup_done') counts.makeup++;
     }
     for (const key of computeTargets(state, { sids: new Set([sid]) }).keys()) if (key.endsWith(':improve')) counts.improve++;
@@ -480,11 +498,90 @@
     };
   }
 
+  // ---- Term grades (DepEd Order No. 015, s. 2026, Annex D) ----------------------------------
+  // Teacher-only. PS = raw / highest possible × 100 per component; Exams PS = ST1 30% + ST2 30% +
+  // TE 40% of their own PSs; IG = Σ PS × weight; TG = IG through the adjusted transmutation table
+  // (SY 2026–2027: IG 70.00 → 75), written as a whole number. Final grade = average of the term grades.
+  const WEIGHTS = {
+    core: { ww: 20, pt: 50, ex: 30 },      // English, Filipino, Mathematics, Science, AP, GMRC (Table 9 / Annex D Table 1)
+    practical: { ww: 20, pt: 60, ex: 20 }, // EPP/TLE, MAPEH
+  };
+  const PRACTICAL = /\b(mapeh|music|arts?|p\.?\s?e\.?|physical|health|epp|tle|edukasyong pantahanan|livelihood)\b/i;
+  const defaultWeights = (subjectName) => Object.assign({}, PRACTICAL.test(subjectName || '') ? WEIGHTS.practical : WEIGHTS.core);
+  // Table 4. Adjusted Transmutation Table: [lowest initial grade, transmuted grade].
+  const TRANSMUTATION = [
+    [99.50, 100], [98.32, 99], [97.14, 98], [95.96, 97], [94.78, 96], [93.60, 95], [92.42, 94], [91.24, 93], [90.06, 92], [88.88, 91],
+    [87.70, 90], [86.52, 89], [85.34, 88], [84.16, 87], [82.98, 86], [81.80, 85], [80.62, 84], [79.44, 83], [78.26, 82], [77.08, 81],
+    [75.90, 80], [74.72, 79], [73.54, 78], [72.36, 77], [71.18, 76], [70.00, 75], [65.34, 74], [60.67, 73], [56.01, 72], [51.34, 71],
+    [46.67, 70], [42.01, 69], [37.34, 68], [32.68, 67], [28.01, 66], [23.35, 65], [18.68, 64], [14.01, 63], [9.35, 62], [4.68, 61], [0, 60],
+  ];
+  function transmute(ig) {
+    const v = Math.round(ig * 100) / 100;
+    for (const [min, tg] of TRANSMUTATION) if (v >= min) return tg;
+    return 60;
+  }
+  /**
+   * How a class is graded in the school year starting in `startYear` (DO 015, s. 2026, phased):
+   *  - 'descriptive' (no numeric grades): Kindergarten always; Grade 1 from SY 2026–2027, Grade 2 from
+   *    SY 2027–2028, Grade 3 from SY 2028–2029 (as the revised curriculum reaches each grade).
+   *  - 'transmuted': numeric grades through the adjusted transmutation table, SY 2026–2027 only.
+   *  - 'zero-based': numeric grades without transmutation (TG = IG, 75 passing), from SY 2027–2028.
+   */
+  function gradingMode(gradeName, startYear) {
+    const g = String(gradeName || '');
+    const y = startYear || 2026;
+    if (/kinder|\bk\b/i.test(g)) return 'descriptive';
+    const m = /(\d+)/.exec(g);
+    const grade = m ? Number(m[1]) : null;
+    if (grade != null && grade <= 3 && grade <= y - 2025) return 'descriptive';
+    return y <= 2026 ? 'transmuted' : 'zero-based';
+  }
+  /**
+   * One pupil's term grade in one subject. assessments: that subject's finalized score assessments
+   * for the term. Missing components are reported (partial) and the IG uses the weights present.
+   */
+  function termGrade(state, sid, assessments, weights, mode) {
+    const sums = { ww: [0, 0, 0], pt: [0, 0, 0] }; // raw, highest possible, count
+    const exParts = {};
+    let pending = 0;
+    for (const a of assessments) {
+      if (!a.finalized || a.kind !== 'score') continue;
+      const r = (state.results[a.id] || {})[sid];
+      if (!r) continue;
+      if (r.status === 'makeup_pending') { pending++; continue; }
+      if (!SCORED.has(r.status) || r.score == null) continue; // absent/excused: not counted
+      const t = typeOf(a) || ASSESSMENT_TYPES[0];
+      if (t.component === 'ex') {
+        const x = exParts[t.id] = exParts[t.id] || [0, 0, t.part];
+        x[0] += r.score; x[1] += a.max;
+      } else { const c = sums[t.component]; c[0] += r.score; c[1] += a.max; c[2]++; }
+    }
+    const ps = {};
+    for (const c of ['ww', 'pt']) if (sums[c][1] > 0) ps[c] = (sums[c][0] / sums[c][1]) * 100;
+    const parts = Object.values(exParts);
+    if (parts.length) {
+      const share = parts.reduce((n, x) => n + x[2], 0);
+      ps.ex = parts.reduce((n, x) => n + (x[0] / x[1]) * 100 * x[2], 0) / share;
+    }
+    const present = ['ww', 'pt', 'ex'].filter((c) => ps[c] != null);
+    if (!present.length) return null;
+    const wsum = present.reduce((n, c) => n + weights[c], 0);
+    const ig = present.reduce((n, c) => n + ps[c] * weights[c], 0) / wsum;
+    const missing = ['ww', 'pt', 'ex'].filter((c) => ps[c] == null).concat(['st1', 'st2', 'te'].filter((id) => ps.ex != null && !exParts[id]));
+    const igr = Math.round(ig * 100) / 100;
+    return { ps, ig: igr, tg: mode === 'zero-based' ? Math.round(igr) : transmute(ig), partial: missing.length > 0 || pending > 0, missing, pending };
+  }
+  /** Indicative descriptor for a numeric grade (Annex C conversion matrix). */
+  function descriptor(n) {
+    return n >= 90 ? 'Advancing' : n >= 80 ? 'Benchmarking' : n >= 75 ? 'Connecting' : n >= 65 ? 'Developing' : 'Emerging';
+  }
+
   const Engine = {
     RULES, LEVELS, UNLOCKS, STAGES, ACHIEVEMENTS, SCORE_STATUSES, ACTIVITY_STATUSES, SCORED,
     pct, baseXp, coinsFor, fmtPct, levelInfo, stageFor, validateScore,
     computeTargets, reconcile, scopeFor, totals, studentSummary, byDate, subjectFamily,
     PET, shopItem, petPurchases, petGrowth, petStageFor, petInfo,
+    ASSESSMENT_TYPES, typeOf, rewardMult, WEIGHTS, defaultWeights, TRANSMUTATION, transmute, gradingMode, termGrade, descriptor,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
   else root.Engine = Engine;
